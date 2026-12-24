@@ -1,6 +1,7 @@
 // Song analysis: audio samples in, beats + chords + strumming out.
 // Runs inside a Web Worker (see index.html) and in Node for tests, so it touches no DOM.
 function chordEngine() {
+  const VERSION = 3; // songs analysed by an older version are analysed again when opened
   const QUALS = {
     "": [0, 4, 7],
     m: [0, 3, 7],
@@ -8,9 +9,12 @@ function chordEngine() {
     maj7: [0, 4, 7, 11],
     m7: [0, 3, 7, 10],
     sus4: [0, 5, 7],
+    sus2: [0, 2, 7],
+    add9: [0, 4, 7, 2],
   };
-  const QNAMES = ["", "m", "7", "maj7", "m7", "sus4"];
-  const COST = { "": 0, m: 0, 7: 0.075, maj7: 0.075, m7: 0.075, sus4: 0.105 };
+  const QNAMES = Object.keys(QUALS).sort((a, b) => QUALS[a].length - QUALS[b].length);
+  // Richer chords need clearer evidence than plain ones.
+  const COST = { "": 0, m: 0, 7: 0.075, maj7: 0.075, m7: 0.075, sus4: 0.105, sus2: 0.12, add9: 0.15 };
 
   function makeFFT(n) {
     const cos = new Float32Array(n / 2),
@@ -68,7 +72,8 @@ function chordEngine() {
     for (let b = 0; b <= bands; b++) edge.push(Math.round((40 * Math.pow(9000 / 40, b / bands) * n) / sr));
     for (let b = 1; b <= bands; b++) edge[b] = Math.max(edge[b], edge[b - 1] + 1);
     const env = new Float32Array(frames),
-      low = new Float32Array(frames);
+      low = new Float32Array(frames),
+      mid = new Float32Array(frames);
     let prev = new Float32Array(bands),
       cur = new Float32Array(bands);
     for (let f = 0; f < frames; f++) {
@@ -81,25 +86,29 @@ function chordEngine() {
         if (f) {
           env[f] += d;
           if (b < 7) low[f] += d;
+          if (b >= 8 && b < 24) mid[f] += d;
         }
       }
       [prev, cur] = [cur, prev];
       if (f % 2000 === 0) progress((0.25 * f) / frames);
     }
-    const w = 43,
-      out = new Float32Array(frames);
-    let sum = 0;
-    for (let i = 0; i < Math.min(w, frames); i++) sum += env[i];
-    for (let i = 0; i < frames; i++) {
-      if (i + w < frames) sum += env[i + w];
-      if (i - w - 1 >= 0) sum -= env[i - w - 1];
-      out[i] = Math.max(0, env[i] - sum / (2 * w + 1));
-    }
-    let sd = 0;
-    for (const v of out) sd += v * v;
-    sd = Math.sqrt(sd / frames) || 1;
-    for (let i = 0; i < frames; i++) out[i] /= sd;
-    return { env: out, low, fps: sr / hop };
+    // Subtract the local average so a loud section doesn't hide the hits in a quiet one.
+    const level = (raw) => {
+      const w = 43,
+        out = new Float32Array(frames);
+      let sum = 0,
+        power = 0;
+      for (let i = 0; i < Math.min(w, frames); i++) sum += raw[i];
+      for (let i = 0; i < frames; i++) {
+        if (i + w < frames) sum += raw[i + w];
+        if (i - w - 1 >= 0) sum -= raw[i - w - 1];
+        out[i] = Math.max(0, raw[i] - sum / (2 * w + 1));
+        power += out[i] * out[i];
+      }
+      const scale = Math.sqrt(power / frames) || 1;
+      return out.map((v) => v / scale);
+    };
+    return { env: level(env), mid: level(mid), low, fps: sr / hop };
   }
 
   function findBeats(env, fps) {
@@ -140,7 +149,7 @@ function chordEngine() {
     const lo = Math.round(per / 2),
       hi = Math.round(per * 2),
       pen = new Float32Array(hi + 1);
-    for (let d = lo; d <= hi; d++) pen[d] = -100 * Math.pow(Math.log(d / per), 2);
+    for (let d = lo; d <= hi; d++) pen[d] = -400 * Math.pow(Math.log(d / per), 2);
     for (let i = 0; i < n; i++) {
       let b = 0,
         bi = -1;
@@ -290,7 +299,7 @@ function chordEngine() {
           const m = nf.LO + k,
             v = nf.notes[f][k],
             pc = m % 12;
-          const wt = m < 45 ? 0 : m < 52 ? (m - 45) / 7 : m < 76 ? 1 : Math.max(0, 1 - (m - 76) / 14);
+          const wt = m < 38 ? 0 : m < 45 ? (m - 38) / 7 : m < 76 ? 1 : Math.max(0, 1 - (m - 76) / 14);
           T[pc] += v * wt;
           if (m < 57) B[pc] += v * (m < 48 ? 1 : (57 - m) / 9);
         }
@@ -399,7 +408,7 @@ function chordEngine() {
         if (!c) return;
         const d = MAJ.indexOf((c[0] - k + 12) % 12),
           mn = c[1][0] === "m" && c[1] !== "maj7";
-        if (d >= 0 && (MQ[d] === "m") === mn) {
+        if (d >= 0 && (c[1].startsWith("sus") || (MQ[d] === "m") === mn)) {
           s += 1;
           const w = i < 4 || i > ch.length - 6 ? 3 : 1;
           if (d === 0) {
@@ -414,32 +423,104 @@ function chordEngine() {
     return { major: best[1], minor: best[2] };
   }
 
-  // Average hit strength on every eighth note of the bar.
+  // Which eighth or sixteenth notes of the bar get a strum.
+  // A slot counts when most bars have a clear hit there, compared with the quiet just before it.
   function strumming(env, fps, beats, meter, phase) {
-    const n = meter * 2,
-      hits = Array.from({ length: n }, () => []);
-    const peak = (t) => {
-      let m = 0;
-      const i = Math.round(t * fps);
-      for (let k = i - 3; k <= i + 3; k++) m = Math.max(m, env[k] || 0);
-      return m;
-    };
-    for (let i = phase; i + meter < beats.length; i += meter)
-      for (let j = 0; j < meter; j++) {
-        const a = beats[i + j],
-          b = beats[i + j + 1];
-        hits[2 * j].push(peak(a));
-        hits[2 * j + 1].push(peak((a + b) / 2));
+    const bpm = 60 / ((beats[beats.length - 1] - beats[0]) / (beats.length - 1)),
+      best = (u) => {
+        const n = meter * u,
+          hits = Array.from({ length: n }, () => []);
+        for (let i = phase; i + meter < beats.length; i += meter) {
+          const bar = [];
+          for (let j = 0; j < n; j++) {
+            const b = i + Math.floor(j / u),
+              gap = (beats[b + 1] - beats[b]) / u,
+              t = beats[b] + (j % u) * gap,
+              reach = Math.min(0.045, gap * 0.3);
+            let peak = 0,
+              dip = Infinity;
+            for (let k = Math.round((t - reach) * fps); k <= Math.round((t + reach) * fps); k++)
+              peak = Math.max(peak, env[k] || 0);
+            for (let k = Math.round((t - gap * 0.6) * fps); k <= Math.round((t - gap * 0.3) * fps); k++)
+              dip = Math.min(dip, env[k] || 0);
+            // What the same measurement gives halfway to the neighbouring slots, where nobody strums.
+            let off = 0;
+            for (const m of [t - gap / 2, t + gap / 2]) {
+              let p = 0;
+              for (let k = Math.round((m - reach * 0.6) * fps); k <= Math.round((m + reach * 0.6) * fps); k++)
+                p = Math.max(p, env[k] || 0);
+              off += p / 2;
+            }
+            bar.push(Math.max(0, peak - (off + (dip === Infinity ? 0 : dip)) / 2));
+          }
+          const loud = [...bar].sort((a, b) => b - a)[Math.floor(n / 5)] || 0;
+          if (loud > 0.4) bar.forEach((v, j) => hits[j].push(Math.min(1, v / loud)));
+        }
+        return hits.map((h) => h.sort((a, b) => a - b)[Math.floor(h.length / 2)] || 0);
+      };
+    let sub = 2,
+      level = best(2);
+    if (bpm < 105) {
+      const fine = best(4);
+      if (fine.some((v, i) => i % 2 && v > 0.3)) {
+        sub = 4;
+        level = fine;
       }
-    const lv = hits.map((h) => {
-        h.sort((a, b) => a - b);
-        return h[Math.floor(h.length / 2)] || 0;
-      }),
-      top = Math.max(...lv) || 1;
-    const level = lv.map((v) => v / top);
-    const pattern = level.map((v, i) => (i === 0 || v > 0.36 ? (i % 2 ? "U" : "D") : ""));
-    if (pattern.filter(Boolean).length < 2) pattern[meter === 4 ? 4 : 2] = "D";
-    return { pattern, level };
+    }
+    // Strums and leftovers (ringing strings, singing, brushed strings) form two groups.
+    // Cut at the widest gap between them instead of at a fixed level.
+    const split = (v, usual) => {
+      const s = [...v].sort((a, b) => a - b);
+      let cut = usual,
+        wide = 0.05;
+      for (let i = 0; i + 1 < s.length; i++) {
+        const mid = (s[i] + s[i + 1]) / 2;
+        if (mid > 0.2 && mid < 0.45 && s[i + 1] - s[i] > wide) [wide, cut] = [s[i + 1] - s[i], mid];
+      }
+      return cut;
+    };
+    // The hand keeps moving, so the main counts are down-strokes and the ones between are up.
+    const need = [
+        split(
+          level.filter((_, i) => i && i % 2 === 0),
+          0.3,
+        ),
+        split(
+          level.filter((_, i) => i % 2),
+          0.26,
+        ),
+      ],
+      pattern = level.map((v, i) => (i === 0 || v > need[i % 2] ? (i % 2 ? "U" : "D") : ""));
+    if (pattern.filter(Boolean).length < 2) pattern[(meter === 4 ? 2 : 1) * sub] = "D";
+    return { pattern, level, sub };
+  }
+
+  // Slow songs with quick strumming look twice as fast as they are.
+  // If chords usually last eight or more "beats", the real beat is every other one.
+  function countedDouble(chords, beats) {
+    const bpm = 60 / ((beats[beats.length - 1] - beats[0]) / (beats.length - 1));
+    if (bpm > 172) return true;
+    if (bpm < 118) return false;
+    const runs = [];
+    let n = 0;
+    chords.forEach((c, i) => {
+      n++;
+      if (i + 1 === chords.length || !same(c, chords[i + 1])) {
+        if (c) runs.push(n);
+        n = 0;
+      }
+    });
+    const total = runs.reduce((a, b) => a + b, 0) || 1;
+    return runs.filter((r) => r >= 7).reduce((a, b) => a + b, 0) / total > 0.7;
+  }
+
+  // Songs that really are fast repeat their strumming every bar. If two bars in a row match, the tempo was right.
+  // Above 140 the slower count is easier to follow either way.
+  function barsMatch(on, beats, phase) {
+    if (60 / ((beats[beats.length - 1] - beats[0]) / (beats.length - 1)) >= 140) return false;
+    const { level } = strumming(on.mid, on.fps, beats, 8, phase),
+      half = level.length / 2;
+    return level.slice(0, half).every((v, i) => Math.abs(v - level[i + half]) <= 0.36);
   }
 
   function analyse(y, sr, progress = () => {}) {
@@ -448,18 +529,30 @@ function chordEngine() {
     if (pk < 1e-4) throw new Error("silent");
     y = y.map((v) => v / pk);
     const dur = y.length / sr,
-      on = onsets(y, sr, progress),
-      beats = findBeats(on.env, on.fps);
+      on = onsets(y, sr, progress);
+    let beats = findBeats(on.env, on.fps);
     progress(0.3);
     if (beats.length < 4) throw new Error("short");
-    const nf = noteFrames(y, sr, progress),
+    const nf = noteFrames(y, sr, progress);
+    let c = beatChroma(nf, beats, dur),
+      ch = decode(c, () => 0.5),
+      bar = findBars(ch, on.low, on.fps, beats);
+    if (
+      beats.length > 24 &&
+      bar.meter === 4 &&
+      countedDouble(ch, beats) &&
+      !barsMatch(on, beats, bar.phase)
+    ) {
+      beats = beats.filter((_, i) => i % 2 === bar.phase % 2);
       c = beatChroma(nf, beats, dur);
-    let ch = decode(c, () => 0.5),
-      bar = findBars(ch, on.low, on.fps, beats),
-      key = findKey(ch);
+      ch = decode(c, () => 0.5);
+      bar = findBars(ch, on.low, on.fps, beats);
+    }
+    let key = findKey(ch);
     const bonus = STATES.map(([r, q]) => {
       const d = MAJ.indexOf((r - key.major + 12) % 12),
         mn = q === "m" || q === "m7";
+      if (d >= 0 && q.startsWith("sus")) return 0.05;
       if (
         d >= 0 &&
         (MQ[d] === "m") === mn &&
@@ -479,7 +572,7 @@ function chordEngine() {
     );
     bar = findBars(ch, on.low, on.fps, beats);
     key = findKey(ch);
-    const st = strumming(on.env, on.fps, beats, bar.meter, bar.phase);
+    const st = strumming(on.mid, on.fps, beats, bar.meter, bar.phase);
     progress(1);
     return {
       dur,
@@ -489,10 +582,12 @@ function chordEngine() {
       phase: bar.phase,
       key,
       strum: st.pattern,
+      sub: st.sub,
+      version: VERSION,
       level: st.level,
       cents: Math.round(nf.tune * 100),
     };
   }
-  return { analyse, findKey };
+  return { analyse, findKey, VERSION };
 }
 if (typeof module !== "undefined") module.exports = chordEngine;

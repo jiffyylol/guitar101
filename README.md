@@ -10,8 +10,10 @@ A web app that finds the chords in a song and plays along with you on guitar. I 
 - Can also listen to a song through the microphone, or play chords you type in
 - Counts down to every chord change
 - Scrolls pasted lyrics with each chord above the words
+- Picks up lyrics stored inside MP3, M4A and FLAC files, or from a `.lrc` file picked with the song
 - Keeps your songs on a home screen, saved in your browser
-- Has a capo, slow-down, looping, simple chords, a metronome and a tuner
+- Shows every chord in the song on one page
+- Has a capo, lower tunings, slow-down, looping, simple chords, a metronome and a tuner
 - Lets you fix any chord it gets wrong
 
 Everything runs in the browser. Songs and recordings are never uploaded.
@@ -32,31 +34,34 @@ The analysis is in `engine.js`. It is plain JavaScript with no libraries and run
 
 1. **Beat.** It measures how suddenly the sound gets louder about 86 times a second. Autocorrelation gives the tempo, then dynamic programming picks the beat times.
 2. **Notes.** An FFT gives the frequencies in each moment. Real notes have overtones that look like other notes, so it uses non-negative least squares to explain those away.
-3. **Chords.** The notes in each beat are compared to templates for major, minor, 7, maj7, m7 and sus4 chords. The Viterbi algorithm picks the most likely sequence, so one noisy beat doesn't cause a wrong chord change.
+3. **Chords.** The notes in each beat are compared to templates for major, minor, 7, maj7, m7, sus2, sus4 and add9 chords. The Viterbi algorithm picks the most likely sequence, so one noisy beat doesn't cause a wrong chord change.
 4. **Bars and key.** It picks the bar lines where chord changes and bass hits line up best, estimates the key, then finds the chords again using both.
+5. **Strumming.** It averages how hard each eighth or sixteenth note is hit across every bar, listening only in the range where a guitar is loudest.
 
 ## Accuracy
 
-| Test audio                | Right chord (major or minor) | Exact chord type too |
-| ------------------------- | ---------------------------- | -------------------- |
-| Clean                     | 97%                          | 89%                  |
-| Simulated room microphone | 92%                          | 84%                  |
+| Test songs                            | Chord (major or minor) | Exact chord type | Tempo    | Strumming |
+| ------------------------------------- | ---------------------- | ---------------- | -------- | --------- |
+| 15 songs used while building it       | 99%                    | 92%              | 15 of 15 | 86%       |
+| Same songs, simulated room microphone | 94%                    | 86%              | 14 of 15 | 83%       |
+| 46 harder songs, checked afterwards   | 92%                    | 89%              | 40 of 46 | 78%       |
 
-**These numbers come from nine songs made with a synthesizer, not real recordings.** Real songs will score lower. Testing on real recordings is the next step.
+**All of these songs were made with a synthesizer, not real recordings.** Real songs will score lower. Testing on real recordings is the next step.
 
 To run the tests:
 
 ```
 npm test                      # quick check, needs only Node
-python3 test/make_songs.py    # builds the nine songs, see the file for what it needs
+python3 test/make_songs.py    # builds the test songs, see the file for what it needs
 node test/score.js            # scores them
 ```
 
 ## Known problems
 
-- The strumming pattern is a guess from the rhythm of the whole band, and it often misses strums.
-- Fast songs can be heard at half speed. There is a button to fix it.
-- Lyrics have to be synced by tapping along once, unless they already have timestamps.
+- Strumming works best on songs that are mostly guitar. Drums hide the guitar, so expect mistakes with a full band.
+- Some songs are heard at half or double speed. Tap the bpm to fix it.
+- Not every file has lyrics in it, and plain lyrics have to be synced by tapping along once.
+- 6/8 songs are read as 3/4 or 4/4. A pause in the middle of a song can shift the bar lines after it.
 - It can't read Spotify or YouTube links.
 
 ## Files
@@ -65,6 +70,7 @@ node test/score.js            # scores them
 | ------------------------- | --------------------------------------------------- |
 | `engine.js`               | Song analysis                                       |
 | `app.js`                  | Interface, playback, lyrics, recording, saved songs |
+| `tags.js`                 | Reads the title and lyrics inside a song file       |
 | `index.html`, `style.css` | Page and styles                                     |
 | `test/`                   | Quick test, test song generator and scoring         |
 

@@ -1,66 +1,55 @@
+// Scores the engine on the songs from make_songs.py
 const fs = require("fs"),
-  E = require("../engine.js")(),
-  T = JSON.parse(fs.readFileSync(__dirname + "/songs/truth.json"));
-const mn = (q) => q == "m" || q == "m7";
-let tot = {};
-for (const suf of ["", ".mic"])
-  for (const n in T) {
-    const b = fs.readFileSync(__dirname + "/songs/" + n + suf + ".raw"),
-      y = new Float32Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.length));
-    const t0 = Date.now(),
-      r = E.analyse(y, 22050),
-      t = T[n];
-    let ok = 0,
-      ex = 0,
+  engine = require("../engine.js")(),
+  truth = JSON.parse(fs.readFileSync(__dirname + "/songs/truth.json"));
+const isMinor = (q) => q === "m" || q === "m7",
+  pct = (v) => Math.round(v * 100) + "%",
+  mean = (a) => a.reduce((x, y) => x + y, 0) / a.length;
+
+for (const [kind, suffix] of [
+  ["Clean", ""],
+  ["Room microphone", ".mic"],
+]) {
+  const rows = [];
+  for (const [name, song] of Object.entries(truth)) {
+    const file = fs.readFileSync(`${__dirname}/songs/${name}${suffix}.raw`),
+      audio = new Float32Array(file.buffer.slice(file.byteOffset, file.byteOffset + file.length)),
+      r = engine.analyse(audio, 22050);
+
+    let right = 0,
+      exact = 0,
       all = 0;
-    const at = (x) => {
-      let i = 0;
-      while (i + 1 < r.beats.length && r.beats[i + 1] <= x) i++;
-      return r.chords[i];
-    };
-    for (const [a, b, rt, q] of t.tl)
-      for (let x = a + 0.05; x < b; x += 0.1) {
+    for (const [from, to, root, quality] of song.tl)
+      for (let t = from + 0.05; t < to; t += 0.1) {
+        let i = 0;
+        while (i + 1 < r.beats.length && r.beats[i + 1] <= t) i++;
+        const c = r.chords[i];
         all++;
-        const c = at(x);
-        if (c && c[0] == rt && (q == "sus4" || mn(c[1]) == mn(q))) {
-          ok++;
-          if (c[1] == q) ex++;
+        // sus chords are neither major nor minor, so only the root has to match
+        if (c && c[0] === root && (quality.startsWith("sus") || isMinor(c[1]) === isMinor(quality))) {
+          right++;
+          if (c[1] === quality) exact++;
         }
       }
-    const bl = 60 / t.bpm,
-      off = t.tl[0][0];
-    const ph = r.beats.map((x) => Math.abs((x - off) / bl - Math.round((x - off) / bl))),
-      good = ph.filter((x) => x < 0.12).length / ph.length;
-    const iv = (r.beats[r.beats.length - 5] - r.beats[4]) / (r.beats.length - 9);
-    const d = ((Math.round((r.beats[r.phase + r.meter * 4] - off) / bl) % t.meter) + t.meter) % t.meter;
-    (tot[suf] ??= []).push(ok / all);
+    const n = r.beats.length,
+      bpm = (60 * (n - 9)) / (r.beats[n - 5] - r.beats[4]);
+
+    // Compare strums on a sixteenth-note grid. A wrong tempo makes the pattern wrong too.
+    const grid = (slots, sub) => new Set(slots.map((s) => (s * 4) / sub)),
+      want = grid(song.slots, song.sub),
+      got = grid(
+        r.strum.flatMap((d, i) => (d ? [i] : [])),
+        r.sub,
+      ),
+      hit = [...got].filter((s) => want.has(s)).length,
+      tempoOk = Math.abs(bpm / song.bpm - 1) < 0.03;
+    const strum = tempoOk ? (2 * hit) / (want.size + got.size) : 0;
+    rows.push({ right: right / all, exact: exact / all, tempoOk, strum });
     console.log(
-      (n + suf).padEnd(12),
-      "majmin",
-      ((100 * ok) / all).toFixed(0),
-      "exact",
-      ((100 * ex) / all).toFixed(0),
-      "bpm",
-      (60 / iv).toFixed(1),
-      "/",
-      t.bpm,
-      "beats ok",
-      (good * 100).toFixed(0),
-      "meter",
-      r.meter,
-      "/",
-      t.meter,
-      "downbeat off",
-      d,
-      "key",
-      r.key.major,
-      "/",
-      t.key,
-      r.key.minor ? "min" : "",
-      "strum",
-      r.strum.map((x) => x || ".").join(""),
-      t.slots.join(""),
-      Date.now() - t0 + "ms",
+      `${(name + suffix).padEnd(12)} chords ${pct(right / all).padStart(4)}  exact ${pct(exact / all).padStart(4)}  bpm ${bpm.toFixed(0)}/${song.bpm}  strum ${pct(strum).padStart(4)}  ${r.strum.map((d) => d || ".").join("")}  want ${Array.from({ length: song.meter * song.sub }, (_, i) => (song.slots.includes(i) ? (i % 2 ? "U" : "D") : ".")).join("")}`,
     );
   }
-for (const s in tot) console.log("MEAN", s || "clean", tot[s].reduce((a, b) => a + b) / tot[s].length);
+  console.log(
+    `${kind}: chords ${pct(mean(rows.map((r) => r.right)))}, exact ${pct(mean(rows.map((r) => r.exact)))}, tempo ${rows.filter((r) => r.tempoOk).length}/${rows.length}, strumming ${pct(mean(rows.map((r) => r.strum)))}\n`,
+  );
+}

@@ -852,8 +852,122 @@ body.home > footer {
   }
 }
 
+/* Chords after the last word stay on the chord row */
+.w.run {
+  vertical-align: top;
+}
+.w i .held {
+  opacity: 0.8;
+}
+#bars .many {
+  font-size: clamp(15px, 2.3vw, 20px);
+}
+#bars .many span {
+  padding-inline-start: 5px;
+}
+#trim button {
+  min-width: 72px;
+}
+#num {
+  overflow: hidden;
+}
+@media (max-width: 640px) {
+  #bars {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 400px) {
+  #now {
+    font-size: 52px;
+  }
+}
+@media (max-width: 640px) and (max-height: 720px) {
+  header {
+    padding-block: 6px 0;
+  }
+  .top {
+    min-height: 0;
+    padding-block: 0 6px;
+    row-gap: 2px;
+  }
+  .card svg {
+    width: 62px;
+    height: 70px;
+  }
+  .next svg {
+    width: 48px;
+    height: 54px;
+  }
+  .next b {
+    font-size: 20px;
+  }
+  .tabs {
+    padding-top: 4px;
+  }
+  #num {
+    font-size: 26vh;
+  }
+}
+
 /* Room below the last line so it can scroll up into view */
 #lyr,
 #bars {
   padding-bottom: 40vh;
+}
+
+#bpm {
+  background: none;
+  min-height: 0;
+  padding: 0 6px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--dim);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+#slots.fine svg {
+  width: 12px;
+  height: 20px;
+}
+#slots.fine i {
+  width: 3px;
+  height: 3px;
+}
+#pads {
+  display: grid;
+}
+#lyTools {
+  max-width: 760px;
+  margin: 0 auto 8px;
+  display: flex;
+  gap: 8px;
+}
+#ov {
+  max-width: 900px;
+  margin: auto;
+  padding-bottom: 24px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  gap: 12px;
+}
+#ov button {
+  height: auto;
+  padding: 14px 8px;
+  border-radius: 16px;
+  background: var(--soft);
+}
+#ov b {
+  display: block;
+  font: 600 28px/1.1 var(--big);
+}
+#ov svg {
+  display: block;
+  width: 92px;
+  height: 104px;
+  margin: 6px auto 0;
+}
+@media (max-width: 640px) {
+  .tabs button {
+    padding: 0 11px;
+  }
 }
