@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Strum along</title>
+    <meta
+      name="description"
+      content="Finds the chords, beat and strumming in a song and plays along with you."
+    />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600&family=Barlow:wght@400;500;600&display=swap"
+    />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <section id="home" class="pad" aria-label="Your songs">
+      <div class="hh">
+        <h1>Your songs</h1>
+        <button class="bare" id="tune2">Tuner</button><button class="go" id="add">Add song</button>
+      </div>
+      <input type="search" id="find" placeholder="Search" aria-label="Search your songs" hidden />
+      <div id="lib"></div>
+    </section>
+    <header class="pad">
+      <button class="bare" id="back" aria-label="Back to your songs">
+        <svg
+          width="24"
+          height="24"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2.4"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <path d="M15 5l-7 7 7 7" />
+        </svg>
+      </button>
+      <div class="ti">
+        <h1 id="title">Strum along</h1>
+        <span id="mode" role="status">Original chords</span>
+      </div>
+      <button class="bare" id="more" aria-label="More settings">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor">
+          <circle cx="4" cy="12" r="2.4" />
+          <circle cx="12" cy="12" r="2.4" />
+          <circle cx="20" cy="12" r="2.4" />
+        </svg>
+      </button>
+      <input type="file" id="file" accept="audio/*,video/mp4,video/webm,.mp3,.m4a,.wav,.ogg,.flac" hidden />
+    </header>
+
+    <section class="top pad" aria-label="Current chord">
+      <button class="card" id="nowCard" aria-label="Show this chord larger">
+        <span id="now">–</span><span id="nowBox"></span>
+      </button>
+      <div class="mid">
+        <div id="turn" aria-hidden="true">
+          <p><b id="turnC"></b> in <b id="turnN"></b></p>
+          <div class="track"><i></i></div>
+        </div>
+        <button id="slots" aria-label="Strumming pattern, tap to change"></button>
+      </div>
+      <div class="next" id="next"></div>
+    </section>
+
+    <main class="sheet">
+      <div class="tabs pad" role="tablist">
+        <button class="tab" role="tab" id="tabL">Lyrics</button
+        ><button class="tab" role="tab" id="tabC">Chords</button><span id="hint"></span
+        ><button id="lyEdit" hidden>Edit</button><button id="lySync" hidden>Sync lyrics</button>
+      </div>
+      <div id="chart" class="pad">
+        <div id="lyr"></div>
+        <div id="bars"></div>
+      </div>
+      <div id="num" role="timer" aria-live="assertive" hidden></div>
+    </main>
+
+    <footer class="pad">
+      <div id="ctl">
+        <div class="time">
+          <span id="t0"></span
+          ><input
+            type="range"
+            id="seek"
+            min="0"
+            max="1"
+            step="0.01"
+            value="0"
+            aria-label="Position in song"
+          /><span id="t1"></span>
+        </div>
+        <div class="tr">
+          <button id="capoB"><span id="capoV">None</span><small>Capo</small></button
+          ><button id="rateB"><span id="rateV">100%</span><small>Speed</small></button
+          ><button id="play" aria-label="Play"></button
+          ><button id="loop" aria-pressed="false"><span>Off</span><small>Loop</small></button
+          ><button id="simple" aria-pressed="false"><span>Off</span><small>Simple</small></button>
+        </div>
+      </div>
+      <div id="sync" hidden>
+        <p>Tap the moment this line starts</p>
+        <div id="syL"></div>
+        <div class="row">
+          <button id="syU">Undo</button><button class="go" id="syTap">Tap</button
+          ><button id="syX">Finish</button>
+        </div>
+      </div>
+    </footer>
+
+    <dialog id="dAdd">
+      <h2>Add a song</h2>
+      <div class="list">
+        <button id="open">Open a file<small>MP3, WAV or M4A on this device</small></button
+        ><button id="listen">Listen<small>Play it out loud and I'll hear it</small></button
+        ><button id="type">Type the chords<small>No recording needed</small></button>
+      </div>
+
+      <div class="row end"><button data-x>Close</button></div>
+    </dialog>
+    <dialog id="dMore">
+      <h2>Settings</h2>
+      <p id="facts"></p>
+      <label class="set" id="nameL">Name <input type="text" id="name" maxlength="80" /></label>
+      <div class="set" id="songL">
+        <span>Original audio</span
+        ><input
+          type="range"
+          id="vSong"
+          min="0"
+          max="100"
+          value="80"
+          aria-label="Original audio volume"
+        /><button id="orig"></button>
+      </div>
+      <div class="set">
+        <span>Guide guitar</span
+        ><input type="range" id="vGtr" min="0" max="100" value="70" aria-label="Guide guitar volume" /><button
+          id="guide"
+        ></button>
+      </div>
+      <div class="set"><span>Metronome</span><button id="click"></button></div>
+      <div class="set"><span>3, 2, 1 before playing</span><button id="count"></button></div>
+      <div class="set"><span>Left-handed</span><button id="lefty"></button></div>
+      <div class="row end">
+        <button id="tune">Tuner</button><button id="fix">Fix a mistake</button
+        ><button class="go" data-x>Done</button>
+      </div>
+    </dialog>
+    <dialog id="dChord">
+      <h2 id="chT"></h2>
+      <p id="sounds"></p>
+      <svg id="neck" role="img"></svg>
+      <div class="row">
+        <button id="hear">Hear it</button><button id="shape">Other shape</button
+        ><button id="wrong">Wrong chord?</button
+        ><button class="go" data-x style="margin-inline-start: auto">Done</button>
+      </div>
+    </dialog>
+    <dialog id="dStrum">
+      <h2>Strumming</h2>
+      <p>Tap a beat to change it.</p>
+      <div id="pads"></div>
+      <div class="row" id="preset"></div>
+      <div class="row end"><button class="go" data-x>Done</button></div>
+    </dialog>
+    <dialog id="dCapo">
+      <h2>Capo</h2>
+      <div class="step">
+        <button id="capoM" aria-label="Lower">−</button>
+        <div class="huge" id="capoN"></div>
+        <button id="capoP" aria-label="Higher">+</button>
+      </div>
+      <p id="capoT" style="text-align: center"></p>
+      <div class="row end"><button id="best" hidden></button><button class="go" data-x>Done</button></div>
+    </dialog>
+    <dialog id="dRate">
+      <h2>Speed</h2>
+      <div class="huge" id="rateN"></div>
+      <input type="range" id="rate" min="50" max="110" step="5" value="100" aria-label="Speed" />
+      <div class="row">
+        <button data-r="50">50%</button><button data-r="75">75%</button><button data-r="100">100%</button
+        ><button class="go" data-x style="margin-inline-start: auto">Done</button>
+      </div>
+    </dialog>
+    <dialog id="dLyr">
+      <h2>Lyrics</h2>
+      <p>Paste the words, one line each. Lyrics with times like [00:12.50] line up by themselves.</p>
+      <textarea id="lyT" aria-label="Lyrics"></textarea>
+      <div class="row end">
+        <button id="lyDel">Remove</button><button data-x>Cancel</button
+        ><button class="go" id="lyGo">Save</button>
+      </div>
+    </dialog>
+    <dialog id="dSync">
+      <h2>Sync lyrics</h2>
+      <p>
+        The app has the words, but it doesn't know when each line is sung. The song will play from the start.
+        Tap once as each line begins.
+      </p>
+      <p>After that the lyrics scroll in time. You only do this once per song.</p>
+      <div class="row end"><button data-x>Not now</button><button class="go" id="syGo">Start</button></div>
+    </dialog>
+    <dialog id="dBusy">
+      <h2 id="busyT">Working out the chords</h2>
+      <p id="busyP"></p>
+      <div id="bar"><i></i></div>
+      <button id="busyX">Close</button>
+    </dialog>
+    <dialog id="dListen">
+      <h2>Listen</h2>
+      <p>Play the song out loud near this device's microphone, without headphones.</p>
+      <div id="level"><i></i></div>
+      <p id="lisP">Nothing is uploaded. The recording stays in this browser.</p>
+      <div class="row end">
+        <button id="lisX">Cancel</button><button class="go" id="rec">Start recording</button>
+      </div>
+    </dialog>
+    <dialog id="dType">
+      <h2>Type the chords</h2>
+      <p>Put | between bars. Two chords in a bar split it.</p>
+      <textarea id="tChords" spellcheck="false" aria-label="Chords"></textarea>
+      <p></p>
+      <div class="row">
+        <label>Name <input type="text" id="tName" style="width: 150px" maxlength="80" /></label
+        ><label>BPM <input type="number" id="tBpm" min="40" max="220" /></label
+        ><label>Repeat <input type="number" id="tRep" min="1" max="20" style="width: 64px" /></label>
+      </div>
+      <p id="tErr" role="alert" style="margin-top: 10px; color: var(--red)"></p>
+      <div class="row end"><button id="tX">Cancel</button><button class="go" id="tGo">Save</button></div>
+    </dialog>
+    <dialog id="dTune">
+      <h2>Tuner</h2>
+      <div id="note">–</div>
+      <div id="dial"><i></i></div>
+      <p id="tell">Tap a string to hear it, or use the microphone.</p>
+      <div class="row" id="strings" style="justify-content: center"></div>
+      <div class="row end">
+        <button id="tuX">Close</button><button class="go" id="tuMic">Use microphone</button>
+      </div>
+    </dialog>
+    <dialog id="dFix">
+      <h2>Fix a mistake</h2>
+      <p id="fixP"></p>
+      <div class="row" id="roots"></div>
+      <p></p>
+      <div class="row" id="quals"></div>
+      <p></p>
+      <div class="row">
+        <button class="go" id="fixHere">Change just here</button
+        ><button class="go" id="fixAll">Change everywhere</button>
+      </div>
+      <h3>Timing</h3>
+      <div class="row">
+        <button id="shift">Move bar line 1 beat</button><button id="half">Half tempo</button
+        ><button id="dbl">Double tempo</button><button id="meter"></button>
+      </div>
+      <div class="row end">
+        <button id="del">Delete song</button><button id="undo">Undo</button
+        ><button class="go" id="fixX">Done</button>
+      </div>
+    </dialog>
+    <script src="engine.js"></script>
+    <script src="app.js"></script>
+  </body>
+</html>
