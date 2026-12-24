@@ -971,3 +971,14 @@ body.home > footer {
     padding: 0 11px;
   }
 }
+
+/* Lyrics with word times: words fill in as they are sung */
+.line.timed.cur {
+  color: var(--dim);
+}
+.line.timed.cur .sung {
+  color: var(--ink);
+}
+.line.timed.cur .now {
+  color: var(--red);
+}

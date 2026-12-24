@@ -31,3 +31,21 @@ test("a damaged or untagged file gives nothing instead of failing", () => {
   assert.deepEqual(readTags(new Uint8Array([...latin("ID3"), 3, 0, 0, 9, 9, 9, 9, 1]).buffer), {});
   assert.deepEqual(readTags(new ArrayBuffer(0)), {});
 });
+
+test("keeps the time of each word when the file has them", () => {
+  const bit = (s, ms) => [...latin(s), 0, 0, 0, ms >> 8, ms & 255];
+  const timed = frame("SYLT", [
+    0,
+    ...latin("eng"),
+    2,
+    1,
+    0,
+    ...bit("One ", 1000),
+    ...bit("two", 1500),
+    ...bit("\nThree", 3000),
+  ]);
+  assert.equal(
+    readTags(mp3(timed)).lyrics,
+    "[00:01.00]<00:01.00>One <00:01.50>two\n[00:03.00]<00:03.00>Three",
+  );
+});

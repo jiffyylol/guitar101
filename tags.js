@@ -1,5 +1,6 @@
 // Reads the title and any lyrics stored inside a song file (MP3, M4A/MP4 or FLAC).
 // Timed lyrics come back as .lrc text, "[00:12.50] words", so the app can line them up by itself.
+// If the file times each word, those times come along as "<00:12.50>word".
 function readTags(buffer) {
   const bytes = new Uint8Array(buffer),
     view = new DataView(buffer),
@@ -75,7 +76,8 @@ function readTags(buffer) {
         let out = "";
         parts.forEach(([w, ms], i) => {
           const clean = w.replace(/[\r\n]+/g, "");
-          out += !syllables || !i || /^[\r\n]/.test(w) ? "\n" + stamp(ms) + clean : clean;
+          const at = syllables ? stamp(ms).replace("[", "<").replace("]", ">") : "";
+          out += (!syllables || !i || /^[\r\n]/.test(w) ? "\n" + stamp(ms) : "") + at + clean;
         });
         keep(out);
       }

@@ -474,7 +474,7 @@
     slots();
     bestCapo();
     curBeat = -2;
-    curLine = -2;
+    curLine = curWord = -2;
     paint(true);
   }
   const inLoop = (i) => loop && i >= loop[0] && i <= loop[1],
@@ -488,7 +488,8 @@
 
   /* ---------- lyrics ---------- */
   const esc = (s) => s.replace(/[&<>"']/g, (c) => "&#" + c.charCodeAt(0) + ";");
-  let curLine = -2;
+  let curLine = -2,
+    curWord = -2;
   const sung = () => (S.lyr ? S.lyr.lines.filter((l) => !l.h) : []);
   // Accepts plain words, timed .lrc text, or a chord sheet (its chord rows are dropped, the app has its own).
   const chordish = (w) => {
@@ -497,6 +498,27 @@
       !w || !!parse(w) || /^[A-G][#b]?(maj|min|m|M|dim|aug|sus|add|\d+|[#b+\-°ø()])*(\/[A-G][#b]?)?$/.test(w)
     );
   };
+  // Reads word times, as in "<00:12.00>Some <00:12.50>words". Returns the plain text, when each word starts,
+  // and when the last one ends if the line says so. A word cut into syllables counts from its first one.
+  function wordTimes(s) {
+    const starts = [];
+    let text = "",
+      now = null,
+      end = null;
+    for (const [, min, sec, part] of s.matchAll(/<(\d+):(\d+(?:[.:]\d+)?)>|([^<]+|<)/g)) {
+      if (part === undefined) {
+        now = min * 60 + parseFloat(sec.replace(":", "."));
+        end = now;
+        continue;
+      }
+      for (const c of part) {
+        if (/\S/.test(c) && !/\S$/.test(text)) starts.push(now);
+        text += /\s/.test(c) ? " " : c;
+      }
+      if (part.trim()) end = null;
+    }
+    return { text: text.replace(/ +/g, " ").trim(), starts: starts.includes(null) ? null : starts, end };
+  }
   function readLyr(raw) {
     const out = [];
     let timed = 0,
@@ -516,7 +538,12 @@
         T.push(m[1] * 60 + parseFloat(m[2].replace(":", ".")));
         s = s.slice(m[0].length);
       }
-      s = s.replace(/<\d+:\d+(?:\.\d+)?>/g, "");
+      let timing = null;
+      if (/<\d+:\d+/.test(s)) {
+        timing = wordTimes(s);
+        s = timing.text;
+        if (!T.length && timing.starts?.length) T.push(timing.starts[0]);
+      }
       if (
         (m =
           /^\[([^\]]{2,40})\]$/.exec(s) ||
@@ -533,7 +560,13 @@
       if (!s || !w.length || w.every(chordish) || /^[A-Ga-g][#b]?\|[-\d|]/.test(s)) continue;
       if (T.length) {
         timed++;
-        T.forEach((t) => out.push({ x: s, t: Math.max(0, t - offset) }));
+        const line = { x: s, t: 0 };
+        // Word times only fit a line that is sung once, and only if no words were dropped along the way.
+        if (T.length === 1 && timing?.starts?.length === s.split(/\s+/).length) {
+          line.w = timing.starts.map((t) => Math.max(0, t - offset));
+          if (timing.end) line.e = Math.max(0, timing.end - offset);
+        }
+        T.forEach((t) => out.push({ ...line, t: Math.max(0, t - offset) }));
       } else out.push({ x: s, gap });
       gap = 0;
     }
@@ -606,6 +639,18 @@
         on = words.map(() => []),
         tail = [];
       for (const o of mine) {
+        // With word times the chord goes on the word being sung. Without them its place is an estimate.
+        if (x.w) {
+          if (o.t > (x.e ?? x.w[x.w.length - 1] + 1)) tail.push(o);
+          else
+            on[
+              Math.max(
+                0,
+                x.w.findLastIndex((t) => t <= o.t + 0.15),
+              )
+            ].push(o);
+          continue;
+        }
         const f = (o.t - t0) / (len || 1);
         if (f > 1.02) {
           tail.push(o);
@@ -618,7 +663,7 @@
         on[b].push(o);
       }
       h +=
-        `<button class="line ${loop && inLoop(barAt(t0 + 0.05)) ? "loop" : ""}" data-n="${n}">` +
+        `<button class="line ${x.w ? "timed" : ""} ${loop && inLoop(barAt(t0 + 0.05)) ? "loop" : ""}" data-n="${n}">` +
         words
           .map(
             (w, i) =>
@@ -1011,7 +1056,7 @@
       for (let k = 0; k < 3; k++) tick(ctx.currentTime + 0.08 + k * per, !k);
       counting = setTimeout(b, (3 * per + 0.08) * 1000);
     } else b();
-    curLine = -2;
+    curLine = curWord = -2;
     paint(true);
     requestAnimationFrame(frame);
   }
@@ -1091,6 +1136,20 @@
         e?.classList.add("cur");
         if (curLine !== n) follow(e || L.firstElementChild);
         curLine = n;
+        curWord = -2;
+      }
+      const times = l[n]?.w;
+      if (times) {
+        const k = times.findLastIndex((t) => t <= p + 0.05);
+        if (k !== curWord) {
+          $("lyr")
+            .querySelectorAll(`[data-n="${n}"] .w:not(.run)`)
+            .forEach((e, i) => {
+              e.classList.toggle("sung", i <= k);
+              e.classList.toggle("now", i === k);
+            });
+          curWord = k;
+        }
       }
     }
     if (i === curBeat && !force) return countdown(p);
@@ -2201,6 +2260,7 @@
           const k = old.findIndex((o) => o.x === x.x);
           if (k >= 0) {
             x.t = old[k].t;
+            if (old[k].w) Object.assign(x, { w: old[k].w, e: old[k].e });
             x.k = 1;
             hit++;
             old.splice(0, k + 1);
@@ -2235,7 +2295,7 @@
     const l = sung();
     $("syL").textContent = l[sy.k]?.x || "";
     $("syU").disabled = !sy.k;
-    curLine = -2;
+    curLine = curWord = -2;
     paint();
   };
   const syEnd = () => {
@@ -2299,7 +2359,10 @@
     if (!playing) return start();
     if (counting) return;
     const l = sung();
-    l[sy.k++].t = Math.max(0, pos() - 0.08);
+    const line = l[sy.k++];
+    line.t = Math.max(0, pos() - 0.08);
+    delete line.w; // the old word times belong to the old line time
+    delete line.e;
     if (sy.k >= l.length) syEnd();
     else syShow();
   };
@@ -2368,7 +2431,11 @@
         "Same four bars till the fear is gone",
         "Loop it round till it starts to sing",
         "One more time from the bottom string",
-      ].map((x, i) => ({ x, t: (i * 8 * 60) / T0.bpm })),
+      ].map((x, i) => {
+        const t = (i * 8 * 60) / T0.bpm,
+          words = x.split(" ");
+        return { x, t, w: words.map((_, k) => t + ((k / words.length) * 6.5 * 60) / T0.bpm) };
+      }),
     };
     return s;
   }
