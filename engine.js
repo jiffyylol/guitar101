@@ -1,7 +1,7 @@
 // Song analysis: audio samples in, beats + chords + strumming out.
 // Runs inside a Web Worker (see index.html) and in Node for tests, so it touches no DOM.
 function chordEngine() {
-  const VERSION = 3; // songs analysed by an older version are analysed again when opened
+  const VERSION = 4; // songs analysed by an older version are analysed again when opened
   const QUALS = {
     "": [0, 4, 7],
     m: [0, 3, 7],
@@ -361,7 +361,50 @@ function chordEngine() {
   }
   const same = (a, b) => a === b || (a && b && a[0] === b[0] && a[1] === b[1]);
 
-  function findBars(ch, low, fps, beats) {
+  // How well the strumming repeats every m beats. 1 is a perfect repeat, 0 is none.
+  function repeats(env, fps, beats, m) {
+    const hits = [],
+      peak = (t) => {
+        let p = 0;
+        for (let k = Math.round((t - 0.045) * fps); k <= Math.round((t + 0.045) * fps); k++)
+          p = Math.max(p, env[k] || 0);
+        return Math.min(p, 4);
+      };
+    for (let i = 0; i + 1 < beats.length; i++) hits.push(peak(beats[i]), peak((beats[i] + beats[i + 1]) / 2));
+    // Compare like with like: on-beats with on-beats, off-beats with off-beats.
+    const avg = [0, 1].map(
+        (o) => hits.filter((_, i) => i % 2 === o).reduce((a, b) => a + b, 0) / (hits.length / 2),
+      ),
+      v = hits.map((h, i) => h - avg[i % 2]);
+    let both = 0,
+      all = 0;
+    for (let i = 0; i + 2 * m < v.length; i++) {
+      both += v[i] * v[i + 2 * m];
+      all += (v[i] * v[i] + v[i + 2 * m] * v[i + 2 * m]) / 2;
+    }
+    return all ? both / all : 0;
+  }
+
+  // The beat of the bar where the notes change most, comparing the bar before with the bar after.
+  function biggestShift(c, m) {
+    const sum = (list, from, to) => {
+        const v = Array(12).fill(0);
+        for (let i = Math.max(0, from); i < Math.min(list.length, to); i++)
+          list[i].forEach((x, k) => (v[k] += x));
+        return norm(v);
+      },
+      apart = (list, i) => {
+        const a = sum(list, i - m, i),
+          b = sum(list, i, i + m);
+        return 1 - a.reduce((s, x, k) => s + x * b[k], 0);
+      },
+      total = Array(m).fill(0);
+    for (let i = m; i + m <= c.tre.length; i++) total[i % m] += apart(c.tre, i) + apart(c.bas, i);
+    return total.indexOf(Math.max(...total));
+  }
+
+  function findBars(ch, on, beats, c) {
+    const { low, mid, fps } = on;
     const lf = beats.map((t) => {
       let m = 0;
       const i = Math.round(t * fps);
@@ -391,9 +434,15 @@ function chordEngine() {
       }
       return best;
     };
+    // Two kinds of evidence for 3 or 4 beats in a bar: where chords change, and how the strumming repeats.
+    // Either one can be thin in a short song, so they are added together.
     const f = go(4),
-      t = go(3);
-    return t[0] > f[0] + 0.12 && t[0] > 0.4 ? { meter: 3, phase: t[1] } : { meter: 4, phase: f[1] };
+      t = go(3),
+      strums = repeats(mid, fps, beats, 3) - repeats(mid, fps, beats, 4),
+      three = t[0] - f[0] + strums > 0.08 && (t[0] > 0.4 || strums > 0.4);
+    if (!three) return { meter: 4, phase: f[1] };
+    // Too few clean chord changes to say where the bar starts, so use how much the notes themselves shift.
+    return { meter: 3, phase: t[0] > 0.4 ? t[1] : biggestShift(c, 3) };
   }
 
   const MAJ = [0, 2, 4, 5, 7, 9],
@@ -536,7 +585,7 @@ function chordEngine() {
     const nf = noteFrames(y, sr, progress);
     let c = beatChroma(nf, beats, dur),
       ch = decode(c, () => 0.5),
-      bar = findBars(ch, on.low, on.fps, beats);
+      bar = findBars(ch, on, beats, c);
     if (
       beats.length > 24 &&
       bar.meter === 4 &&
@@ -546,7 +595,7 @@ function chordEngine() {
       beats = beats.filter((_, i) => i % 2 === bar.phase % 2);
       c = beatChroma(nf, beats, dur);
       ch = decode(c, () => 0.5);
-      bar = findBars(ch, on.low, on.fps, beats);
+      bar = findBars(ch, on, beats, c);
     }
     let key = findKey(ch);
     const bonus = STATES.map(([r, q]) => {
@@ -570,7 +619,7 @@ function chordEngine() {
       },
       bonus,
     );
-    bar = findBars(ch, on.low, on.fps, beats);
+    bar = findBars(ch, on, beats, c);
     key = findKey(ch);
     const st = strumming(on.mid, on.fps, beats, bar.meter, bar.phase);
     progress(1);

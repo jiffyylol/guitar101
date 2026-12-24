@@ -49,6 +49,21 @@ test("finds the chords and tempo of G D Em C at 100 bpm", () => {
   assert.equal(r.key.major, 7);
 });
 
+test("hears three beats in a bar from the strumming alone", () => {
+  // One chord the whole way through, so chord changes give no clue. Strums on 1, 2, &, 3, &.
+  const beat = 60 / 90,
+    audio = new Float32Array(Math.ceil(24 * 3 * beat * RATE));
+  for (let bar = 0; bar < 24; bar++)
+    for (const at of [0, 1, 1.5, 2, 2.5]) {
+      const start = Math.round((bar * 3 + at) * beat * RATE);
+      for (let i = 0; i < 0.5 * RATE && start + i < audio.length; i++)
+        for (const midi of [43, 55, 59, 62, 67])
+          audio[start + i] +=
+            Math.sin((2 * Math.PI * 440 * 2 ** ((midi - 69) / 12) * i) / RATE) * Math.exp((-6 * i) / RATE);
+    }
+  assert.equal(engine.analyse(audio, RATE).meter, 3);
+});
+
 test("refuses silence", () => {
   assert.throws(() => engine.analyse(new Float32Array(RATE * 5), RATE), /silent/);
 });

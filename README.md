@@ -46,7 +46,16 @@ The analysis is in `engine.js`. It is plain JavaScript with no libraries and run
 | Same songs, simulated room microphone | 94%                    | 86%              | 14 of 15 | 83%       |
 | 46 harder songs, checked afterwards   | 92%                    | 89%              | 40 of 46 | 78%       |
 
-**All of these songs were made with a synthesizer, not real recordings.** Real songs will score lower. Testing on real recordings is the next step.
+Those songs were all made with a synthesizer. Real players are harder. On 82 phone recordings of real people strumming, from [Klangio's labelled dataset](https://github.com/Klangio/guitar-strumming-transcription):
+
+| Real recordings        | Score |
+| ---------------------- | ----- |
+| Chord (major or minor) | 86%   |
+| Strums, any direction  | 87%   |
+| Down-strokes           | 85%   |
+| Up-strokes             | 68%   |
+
+These are solo guitar, so a full band will score lower. Strum scores are F1, which counts both missed and extra strums.
 
 To run the tests:
 
@@ -54,11 +63,13 @@ To run the tests:
 npm test                      # quick check, needs only Node
 python3 test/make_songs.py    # builds the test songs, see the file for what it needs
 node test/score.js            # scores them
+node test/score_real.js PATH  # scores real recordings, see the file for the download
 ```
 
 ## Known problems
 
 - Strumming works best on songs that are mostly guitar. Drums hide the guitar, so expect mistakes with a full band.
+- Strumming patterns that take two bars to repeat are squeezed into one.
 - Some songs are heard at half or double speed. Tap the bpm to fix it.
 - Not every file has lyrics in it, and plain lyrics have to be synced by tapping along once.
 - 6/8 songs are read as 3/4 or 4/4. A pause in the middle of a song can shift the bar lines after it.
