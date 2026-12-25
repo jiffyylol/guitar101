@@ -45,7 +45,7 @@ for (const [kind, suffix] of [
         song.sub,
       ),
       got = grid(
-        r.strum.flatMap((d, i) => (d ? [i] : [])),
+        r.strum.flatMap((d, i) => (d && d !== "X" ? [i] : [])),
         r.sub,
       ),
       hit = [...got].filter((s) => want.has(s)).length,

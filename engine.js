@@ -1,7 +1,7 @@
 // Song analysis: audio samples in, beats + chords + strumming out.
 // Runs inside a Web Worker (see index.html) and in Node for tests, so it touches no DOM.
 function chordEngine() {
-  const VERSION = 6; // songs analysed by an older version are analysed again when opened
+  const VERSION = 7; // songs analysed by an older version are analysed again when opened
   const QUALS = {
     "": [0, 4, 7],
     m: [0, 3, 7],
@@ -73,11 +73,14 @@ function chordEngine() {
     for (let b = 1; b <= bands; b++) edge[b] = Math.max(edge[b], edge[b - 1] + 1);
     const env = new Float32Array(frames),
       low = new Float32Array(frames),
-      mid = new Float32Array(frames);
+      mid = new Float32Array(frames),
+      high = new Float32Array(frames),
+      ring = new Float32Array(frames); // how loud the strings are, whether or not they were just hit
     let prev = new Float32Array(bands),
       cur = new Float32Array(bands);
     for (let f = 0; f < frames; f++) {
       const m = fft(y, f * hop - n / 2);
+      for (let k = 7; k < 43; k++) ring[f] += m[k] * m[k];
       for (let b = 0; b < bands; b++) {
         let s = 0;
         for (let k = edge[b]; k < edge[b + 1] && k < n / 2; k++) s += m[k];
@@ -87,6 +90,7 @@ function chordEngine() {
           env[f] += d;
           if (b < 7) low[f] += d;
           if (b >= 8 && b < 24) mid[f] += d;
+          if (b >= 16) high[f] += d;
         }
       }
       [prev, cur] = [cur, prev];
@@ -108,7 +112,7 @@ function chordEngine() {
       const scale = Math.sqrt(power / frames) || 1;
       return out.map((v) => v / scale);
     };
-    return { env: level(env), mid: level(mid), low, fps: sr / hop };
+    return { env: level(env), mid: level(mid), high: level(high), low, ring, fps: sr / hop };
   }
 
   function findBeats(env, fps) {
@@ -521,40 +525,62 @@ function chordEngine() {
         level = fine;
       }
     }
-    // Many players alternate two bars. Keep both when that describes the song clearly better than one bar does,
-    // judging each bar by the others so that a longer pattern has no head start.
+    let from = 0,
+      to = Math.floor((beats.length - 1 - phase) / meter),
+      clean = null;
     if (!oneBar) {
       const bars = measure(sub),
         n = meter * sub,
-        miss = (part, step) => {
+        // How far each bar is from what the others predict, so a longer pattern has no head start.
+        miss = (part, step, others = 3) => {
           let sum = 0,
             count = 0;
           part.forEach((bar, k) => {
-            const others = part.filter((b, q) => b && q !== k && (q - k) % step === 0);
-            if (!bar || others.length < 3) return;
-            const guess = typical(others, n);
-            bar.forEach((v, j) => (sum += Math.abs(v - guess[j])));
+            const rest = part.filter((b, q) => b && q !== k && (q - k) % step === 0);
+            if (!bar || rest.length < others) return;
+            const guess = typical(rest, n);
+            bar.forEach((v, j) => (sum += Math.abs(v - guess[j]) / n));
             count++;
           });
-          return count > 7 ? sum / count : Infinity;
+          return count ? sum / count : Infinity;
         },
-        ratio = (part) => miss(part, 2) / miss(part, 1);
-      // The pattern is often plain in one section, such as the intro, and buried in the rest.
-      let clear = ratio(bars) < 0.85 ? bars : null,
-        least = 0.75;
-      if (!clear)
+        pattern = (part, step) =>
+          Array.from({ length: step }, (_, half) =>
+            typical(
+              part.filter((b, k) => b && k % step === half),
+              n,
+            ),
+          ).flat(),
+        whole = miss(bars, 1);
+      to = bars.length;
+      // Many players alternate two bars. Keep both when that describes the song clearly better than one bar does.
+      if (bars.filter(Boolean).length > 7 && miss(bars, 2) < whole * 0.85) level = pattern(bars, 2);
+      else {
+        let least = 0.75;
         for (let k = 0; k + 16 <= bars.length; k += 8) {
           const part = bars.slice(k, k + 16),
-            r = ratio(part);
-          if (r < least) [clear, least] = [part, r];
+            r = miss(part, 2) / miss(part, 1);
+          if (part.filter(Boolean).length > 7 && r < least)
+            [level, least, from, to] = [pattern(part, 2), r, k, k + 16];
         }
-      if (clear)
-        level = [0, 1].flatMap((half) =>
-          typical(
-            clear.filter((b, k) => b && k % 2 === half),
-            n,
-          ),
-        );
+      }
+      // Drums and other instruments blur the average. If the guitar is in the clear for a few bars, often in the
+      // intro, the same strums come back almost unchanged there. Trust that over the average, as long as it is
+      // the same kind of playing: about as busy, and hitting the same places.
+      const usual = pattern(bars, 1);
+      let best = Math.min(0.06, whole * 0.4);
+      for (const size of [4, 8])
+        for (let k = 0; k + size <= bars.length; k += 2) {
+          const part = bars.slice(k, k + size);
+          if (part.includes(null)) continue;
+          const one = miss(part, 1, 1),
+            two = miss(part, 2, 1),
+            step = two < one * 0.6 ? 2 : 1,
+            found = pattern(part, step);
+          if (Math.min(one, step === 2 ? two : one) >= best || !alike(found, usual)) continue;
+          best = step === 2 ? two : one;
+          [level, from, to, clean] = [found, k, k + size, best];
+        }
     }
     // Strums and leftovers (ringing strings, singing, brushed strings) form two groups.
     // Cut at the widest gap between them instead of at a fixed level.
@@ -581,7 +607,65 @@ function chordEngine() {
       ],
       pattern = level.map((v, i) => (i === 0 || v > need[i % 2] ? (i % 2 ? "U" : "D") : ""));
     if (pattern.filter(Boolean).length < 2) pattern[(meter === 4 ? 2 : 1) * sub] = "D";
-    return { pattern, level, sub };
+    return { pattern, level, sub, from, to, clean };
+  }
+
+  // Is a pattern from a few bars the same kind of playing as the song's average bar?
+  function alike(part, usual) {
+    const n = usual.length,
+      sum = (a) => a.reduce((x, y) => x + y, 0),
+      busy = sum(part) / (part.length / n) / (sum(usual) || 1),
+      a = usual.map((_, j) => sum(part.filter((_, i) => i % n === j)) / (part.length / n)),
+      ma = sum(a) / n,
+      mb = sum(usual) / n,
+      dot = (x, mx, y, my) => sum(x.map((v, i) => (v - mx) * (y[i] - my)));
+    return (
+      busy > 0.7 && dot(a, ma, usual, mb) > 0.45 * Math.sqrt(dot(a, ma, a, ma) * dot(usual, mb, usual, mb))
+    );
+  }
+
+  // Marks where the player stops the strings: they were ringing, then suddenly it's quiet.
+  // A stop makes a small sound of its own, so without this it can pass for a strum.
+  function stops(on, beats, meter, phase, { pattern, sub, from, to }) {
+    const n = pattern.length,
+      early = Array.from({ length: n }, () => []),
+      late = Array.from({ length: n }, () => []),
+      loudness = (a, b) => {
+        let sum = 0,
+          count = 0;
+        for (let k = Math.round(a * on.fps); k <= b * on.fps; k++, count++) sum += on.ring[k] || 0;
+        return 10 * Math.log10(sum / (count || 1) + 1e-9);
+      };
+    for (let bar = from; bar < to; bar++)
+      for (let j = 0; j < meter * sub; j++) {
+        const b = phase + bar * meter + Math.floor(j / sub);
+        if (b + 1 >= beats.length) continue;
+        const gap = (beats[b + 1] - beats[b]) / sub,
+          t = beats[b] + (j % sub) * gap,
+          s = ((bar - from) * meter * sub + j) % n;
+        early[s].push(loudness(t + gap * 0.3, t + gap * 0.5));
+        late[s].push(loudness(t + gap * 0.6, t + gap * 0.8));
+      }
+    const middle = (list) => list.map((s) => s.sort((a, b) => a - b)[s.length >> 1] ?? 0),
+      first = middle(early),
+      last = middle(late),
+      usual = [...last].sort((a, b) => b - a)[n >> 2],
+      rings = (j) => first[(j + n) % n] > usual - 8,
+      // Strings fade by themselves too. A stop is a much bigger drop than the usual fade in this song.
+      fades = pattern
+        .flatMap((d, j) => (d ? [Math.max(0, first[j] - last[j]) / 0.3] : []))
+        .sort((a, b) => a - b),
+      fade = fades[fades.length >> 1] || 0,
+      falls = (j) => {
+        const quiet = Math.min(first[j], last[j]);
+        return rings(j - 1) && quiet < usual - 12 && first[(j + n - 1) % n] - quiet > 10 + 2 * fade;
+      },
+      marks = pattern.map((d, j) => (j && falls(j) ? "X" : d));
+    // The stop itself can be heard as a hit on the beat, with the quiet starting in the next slot.
+    if (sub === 4)
+      for (let j = 2; j < n; j += 2)
+        if (marks[j] === "D" && marks[j + 1] === "X" && rings(j - 1)) [marks[j], marks[j + 1]] = ["X", ""];
+    return marks;
   }
 
   // Slow songs with quick strumming look twice as fast as they are.
@@ -732,9 +816,14 @@ function chordEngine() {
           if (i > 1 && same(ch[i], ch[i - 1]) && !same(ch[i - 1], ch[i - 2])) ch[i - 1] = ch[i - 2];
     }
     key = findKey(ch);
-    const st = strumming(on.mid, on.fps, beats, bar.meter, bar.phase, {
-      quick: bar.meter === 4 && quickHits(on, beats, bar.phase),
-    });
+    const quick = { quick: bar.meter === 4 && quickHits(on, beats, bar.phase) },
+      hear = (env) => strumming(env, on.fps, beats, bar.meter, bar.phase, quick);
+    // The guitar usually stands out in the middle range. Quick up-strokes can be clearer higher up,
+    // but only trust that where a few bars are clean.
+    let st = hear(on.mid);
+    const alt = hear(on.high);
+    if (alt.clean !== null && alt.clean < (st.clean ?? 1)) st = alt;
+    st.pattern = stops(on, beats, bar.meter, bar.phase, st);
     progress(1);
     return {
       dur,

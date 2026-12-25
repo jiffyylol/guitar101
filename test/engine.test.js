@@ -158,6 +158,52 @@ test("does not halve a fast song that has sixteenth-note strums", () => {
   assert.equal(r.sub, 4);
 });
 
+// Strums whose strings are held still after "ring" slots, the way a player stops them.
+function stopped({ strums, bpm, bars, chords }) {
+  const slot = 60 / bpm / 4,
+    audio = new Float32Array(Math.ceil(bars * 16 * slot * RATE));
+  for (let bar = 0; bar < bars; bar++)
+    for (const [s, ring] of strums) {
+      const start = Math.round((bar * 16 + s) * slot * RATE),
+        [root, quality] = chords[bar % chords.length],
+        loud = s % 4 ? 0.7 : 1;
+      for (let i = 0; i < ring * slot * RATE && start + i < audio.length; i++)
+        for (const k of [36 + root, ...SHAPES[quality].map((m) => 48 + root + m)])
+          for (let h = 1; h < 6; h++)
+            audio[start + i] +=
+              (loud / h) *
+              Math.sin((2 * Math.PI * 440 * 2 ** ((k - 69) / 12) * h * i) / RATE) *
+              Math.exp((-2 * i) / RATE);
+    }
+  return audio;
+}
+const LOOP = [
+  [7, ""],
+  [2, ""],
+  [4, "m"],
+  [0, ""],
+];
+
+test("marks where the strings are stopped", () => {
+  // Strums on 0, 4, 6 and 10. The last one is stopped at 12.
+  const strums = [
+    [0, 4],
+    [4, 2],
+    [6, 4],
+    [10, 2],
+  ];
+  const r = engine.analyse(stopped({ strums, bpm: 90, bars: 24, chords: LOOP }), RATE);
+  // In eighth notes: down on 1, 2 and the "and" of 2, up on the "and" of 3, stop on 4.
+  assert.equal(r.sub, 2);
+  assert.match(picture(r), /^(D\.DU\.UX\.)+$/);
+});
+
+test("keeps short choppy strums as strums", () => {
+  const strums = [0, 2, 4, 6, 8, 10, 12, 14].map((s) => [s, 0.9]);
+  const r = engine.analyse(stopped({ strums, bpm: 80, bars: 24, chords: LOOP }), RATE);
+  assert.ok(!picture(r).startsWith("X") && picture(r).split(/[DU]/).length - 1 >= 8, `heard ${picture(r)}`);
+});
+
 test("refuses silence", () => {
   assert.throws(() => engine.analyse(new Float32Array(RATE * 5), RATE), /silent/);
 });

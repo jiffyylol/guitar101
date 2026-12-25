@@ -753,7 +753,7 @@
           : "<svg></svg>";
   function slots() {
     if (S.preset !== "mine" || !fits(S.strum)) S.strum = pat(S.preset === "mine" ? "song" : S.preset);
-    const nm = { D: "down", U: "up", X: "mute", "": "rest" };
+    const nm = { D: "down", U: "up", X: "stop the strings", "": "rest" };
     const u = sub(),
       n = barLen(),
       two = S.strum.length > n,
@@ -2169,7 +2169,7 @@
   const trim = (more) => {
     const pick = S.found
       .map((d, i) => [S.level[i], i, d])
-      .filter(([, i, d]) => i && !!d !== more)
+      .filter(([, i, d]) => i && (more ? !d || d === "X" : d && d !== "X"))
       .sort((a, b) => (more ? b[0] - a[0] : a[0] - b[0]))[0];
     if (!pick) return;
     snap();

@@ -62,7 +62,8 @@ for (const file of fs.readdirSync(dir).filter((f) => f.endsWith(".strums"))) {
         beat = (((i - song.phase) % beats) + beats) % beats,
         stroke = song.strum[beat * song.sub + s],
         t = song.beats[i] + ((song.beats[i + 1] - song.beats[i]) * s) / song.sub;
-      if (stroke && t > labels[0].t - 0.1 && t < labels[labels.length - 1].t + 0.1) found.push({ t, stroke });
+      if (stroke && stroke !== "X" && t > labels[0].t - 0.1 && t < labels[labels.length - 1].t + 0.1)
+        found.push({ t, stroke });
     }
   const times = (list, stroke) => list.filter((x) => !stroke || x.stroke === stroke).map((x) => x.t);
   compare(times(labels), times(found), total.any);

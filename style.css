@@ -958,7 +958,20 @@ body.home > footer {
   gap: 2px;
 }
 #slots.two span {
-  height: 26px;
+  height: 28px;
+}
+@media (min-width: 900px) {
+  #slots.fine,
+  .mid:has(.fine) #turn {
+    max-width: 440px;
+  }
+  #slots.fine svg {
+    width: 15px;
+    height: 24px;
+  }
+  #slots.two span {
+    height: 32px;
+  }
 }
 #slots.two .wait {
   opacity: 0.4;
