@@ -10,6 +10,7 @@ A web app that finds the chords in a song and plays along with you on guitar. I 
 - Works for strumming (shows the strums) or picking (shows the beat and chord shapes)
 - Can also listen to a song through the microphone, or play chords you type in
 - Opens Guitar Pro and MusicXML tab files (you don't need the Guitar Pro program), lines them up with the recording and follows along
+- Takes the strumming from the tab when there is one, bar by bar, and shows where the rhythm guitar rests
 - Counts down to every chord change
 - Scrolls pasted lyrics with each chord above the words
 - Picks up lyrics stored inside MP3, M4A and FLAC files, or from a `.lrc` file picked with the song
@@ -83,7 +84,7 @@ node test/score_real.js PATH  # scores real recordings, see the file for the dow
 - It can follow a tab but not write one. In tests on made-up full-band songs, the open-source Basic Pitch model scored about 70% on the lead guitar's notes, which isn't good enough to learn from.
 - A tab for a different version of the song won't line up. In tests, 41 of 46 lined up by themselves. The Fix timing button helps with the rest.
 - Songs that change speed partway drift out of time, and so do their tabs.
-- One strumming pattern is used for the whole song, even if the verse and chorus differ.
+- Without a tab, one strumming pattern is used for the whole song, even if the verse and chorus differ, or the guitar stops. Finding those places from the sound alone didn't work in tests with a full band playing.
 - Some songs are heard at half or double speed. Tap the bpm to fix it.
 - Not every song has lyrics on LRCLIB or inside its file, and plain lyrics have to be synced by tapping along once.
 - 6/8 songs are read as 3/4 or 4/4. A pause in the middle of a song can shift the bar lines after it.

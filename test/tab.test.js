@@ -88,3 +88,57 @@ test("turns song beats into seconds and back, past both ends", () => {
   for (const x of [-2, 0, 0.5, 1.25, 3, 5])
     assert.ok(Math.abs(tabs.beatAtSeconds(b, tabs.secondsAt(b, x)) - x) < 1e-9);
 });
+
+// One guitar: strums, a chord held for two bars, picked notes, a silent bar, then sixteenths.
+const PARTS = `${G}.4 ${G}.8 ${G}.8 r.8 ${G}.8 ${G}.4 | ${D}.1 {bd 60} | (-.1 -.2 -.3 -.4).1 |
+3.1.4 0.2.4 0.3.4 0.2.4 | r.1 | ${G}.8{d} ${G}.16 r.8 ${G}.16 ${G}.16 ${G}.4 {bu 60} (x.1 x.2 x.3).4`;
+const plan = (music, by = 1) => {
+  const tex = `\\tempo 120\n\\track "Rhythm"\n${TUNING}${music}`,
+    s = tabs.read(
+      new alphaTab.exporter.Gp7Exporter().export(
+        alphaTab.importer.ScoreLoader.loadAlphaTex(tex),
+        new alphaTab.Settings(),
+      ),
+    ),
+    spans = tabs.playOrder(s).map((b) => [b.from, b.to]),
+    f = tabs.strumBars(tabs.strums(s, 0), by, spans, 4);
+  return {
+    ...f,
+    rows: f.bars.map((b) => b.slots.map((d) => d || ".").join("")),
+    kinds: f.bars.map((b) => b.kind),
+  };
+};
+
+test("gives each bar its own arrows, and says why when there are none", () => {
+  const f = plan(PARTS);
+  assert.equal(f.u, 4);
+  assert.deepEqual(
+    [0, 1, 5].map((k) => f.rows[k]),
+    ["D...D.U...U.D...", "D...............", "D..U..DUU...X..."],
+  );
+  assert.deepEqual(f.kinds, ["strum", "strum", "ring", "pick", "rest", "strum"]);
+  assert.deepEqual([-0.5, 0, 4, 23.9, 24, 28].map(f.find), [-1, 0, 1, 5, 6, 7]);
+  assert.deepEqual([-1, 0, 5, 6, 7].map(f.edge), [-4, 0, 20, 24, 28]);
+});
+
+test("a short bar keeps the bars after it in place", () => {
+  const f = plan(
+    `${G}.4 ${G}.4 ${G}.4 ${G}.4 | \\ts 2 4 ${G}.8 ${G}.8 ${G}.4 | \\ts 4 4 ${G}.4 ${G}.8 ${G}.8 ${G}.2`,
+  );
+  assert.deepEqual(f.rows, ["D.D.D.D.", "DUD.", "D.DUD..."]);
+  assert.deepEqual([4.5, 6].map(f.find), [1, 2]);
+});
+
+test("splits bars that would be too long to read when the song was heard at double speed", () => {
+  const f = plan(`${G}.4 ${G}.4 ${G}.4 ${G}.4 | ${G}.1`, 2);
+  assert.deepEqual(f.rows, ["D...D...", "D...D...", "D.......", "........"]);
+  assert.equal(f.kinds[3], "ring");
+});
+
+test("knows power chords from pinches, and triplets from sixteenths", () => {
+  assert.deepEqual(plan("(3.6 5.5).4 (3.6 5.5).4 (3.6 5.5).2").rows, ["D.D.D..."]);
+  assert.deepEqual(plan("(3.6 0.1).4 (3.6 0.1).4 (3.6 0.1).2").kinds, ["pick"]);
+  const f = plan(Array(4).fill(`${G}.4{tu 3} ${G}.8{tu 3}`).join(" "));
+  assert.deepEqual([f.u, f.rows[0]], [3, "D.UD.UD.UD.U"]);
+  assert.ok(Math.abs(f.hits[1].pos - 2 / 3) < 0.01);
+});

@@ -26,6 +26,7 @@ function tabReader(alphaTab) {
             name: t.name.trim() || kind || `Track ${t.index + 1}`,
             rank: !played.length ? 3 : kind === "Guitar" ? 0 : kind === "Bass" ? 1 : 2,
             chords: played.filter((b) => b.notes.length > 2).length / (played.length || 1),
+            strums: played.filter((b) => isStrum(b.notes.map((n) => n.string))).length / (played.length || 1),
           };
         }),
       seen = {};
@@ -94,7 +95,7 @@ function tabReader(alphaTab) {
                 ? []
                 : b.notes
                     .filter((n) => !n.isTieDestination)
-                    .map((n) => ({ midi: n.realValue, muted: n.isDead, long: ring(n) })),
+                    .map((n) => ({ midi: n.realValue, string: n.string, muted: n.isDead, long: ring(n) })),
             });
           }
         });
@@ -111,6 +112,121 @@ function tabReader(alphaTab) {
     for (let t = n.tieDestination, k = 0; t && k < 16; t = t.tieDestination, k++)
       long += t.beat.playbackDuration;
     return long / QUARTER;
+  }
+
+  // Three or more strings together, or two next to each other, is a strum. Two apart is a fingerpicker's pinch.
+  const isStrum = (strings) =>
+    strings.length > 2 || (strings.length === 2 && Math.abs(strings[0] - strings[1]) === 1);
+
+  // Every time one guitar is hit, in the order it's played. Without "many" it's picked notes.
+  // "dir" is only there if the tab says which way.
+  function strums(score, track, order = playOrder(score)) {
+    const { BrushType: B, PickStroke: P } = alphaTab.model,
+      hits = new Map();
+    for (const b of beats(score, track, order)) {
+      if (!b.notes.length) continue;
+      const at = Math.round(b.at * 480) / 480,
+        x = hits.get(at) || { at, long: 0, strings: [], dead: true, dir: "" },
+        brush = b.beat?.brushType,
+        pick = b.beat?.pickStroke;
+      x.strings.push(...b.notes.map((n) => n.string));
+      x.dead &&= b.notes.every((n) => n.muted);
+      x.long = Math.max(x.long, ...b.notes.map((n) => n.long));
+      if (brush === B.BrushDown || brush === B.ArpeggioDown || pick === P.Down) x.dir = "D";
+      if (brush === B.BrushUp || brush === B.ArpeggioUp || pick === P.Up) x.dir = "U";
+      hits.set(at, x);
+    }
+    return [...hits.values()].map(({ at, long, strings, dead, dir }) => ({
+      at,
+      long,
+      many: isStrum(strings),
+      dir: dead ? "X" : dir,
+    }));
+  }
+
+  // Sorts those hits into the tab's bars, given as [from, to] in quarter notes. `by` is how many song beats one takes.
+  // Everything that comes back is in song beats, counted from where the tab starts:
+  //   u       how many slots a beat needs: 2, 4, or 3 for triplets
+  //   hits    the strums, as { pos, long, dir }
+  //   bars    { from, to, slots, kind }, where kind is "strum" or why there are no arrows: "ring", "pick" or "rest"
+  //   find    which bar a place is in. Before the tab that's below 0, and after it past the last one.
+  //   edge    where bar k begins, for those too
+  function strumBars(list, by, spans, meter) {
+    const bars = spans.flatMap(([from, to]) => {
+      const long = (to - from) * by,
+        parts = long > 6 ? 2 : 1; // a very long row of arrows is hard to read
+      return Array.from({ length: parts }, (_, i) => ({
+        from: from * by + (long * i) / parts,
+        to: from * by + (long * (i + 1)) / parts,
+      }));
+    });
+    const total = bars.length ? bars[bars.length - 1].to : 0;
+    const find = (x) => {
+      if (x < 0) return Math.floor(x / meter);
+      if (x >= total) return bars.length + Math.floor((x - total) / meter);
+      let lo = 0,
+        hi = bars.length - 1;
+      while (lo < hi) {
+        const m = (lo + hi + 1) >> 1;
+        if (bars[m].from <= x) lo = m;
+        else hi = m - 1;
+      }
+      return lo;
+    };
+    const edge = (k) =>
+      k < 0 ? k * meter : k < bars.length ? bars[k].from : total + (k - bars.length) * meter;
+
+    const placed = list.map((x) => {
+        const pos = x.at * by;
+        return { pos, long: x.long * by, many: x.many, dir: x.dir, k: find(pos + 0.001) };
+      }),
+      hits = placed.filter((x) => x.many && bars[x.k]),
+      misses = (u) =>
+        hits.filter((x) => {
+          const s = (x.pos - bars[x.k].from) * u;
+          return Math.abs(s - Math.round(s)) > 0.2;
+        }).length,
+      u =
+        [2, 4, 3].find((n) => misses(n) <= hits.length * 0.04) ??
+        [4, 3].sort((p, q) => misses(p) - misses(q))[0];
+    for (const b of bars)
+      Object.assign(b, { slots: Array(Math.max(1, Math.round((b.to - b.from) * u))).fill(""), picks: 0 });
+    for (const x of placed) {
+      let b = bars[x.k];
+      if (!b) continue;
+      if (!x.many) {
+        b.picks++;
+        continue;
+      }
+      x.slot = Math.round((x.pos - b.from) * u);
+      if (x.slot >= b.slots.length) {
+        if (bars[x.k + 1]) [b, x.slot] = [bars[++x.k], 0];
+        else x.slot = b.slots.length - 1;
+      }
+      b.slots[x.slot] ||= x.dir || "?";
+    }
+    for (const b of bars) {
+      // The hand keeps moving, so the way it's going depends on the place in the beat. A bar with no sixteenths
+      // is played at half that speed.
+      const half = u === 4 && !b.slots.some((d, i) => d && i % 2);
+      b.slots = b.slots.map((d, i) =>
+        d === "?" ? ((u === 3 ? i % 3 === 2 : (half ? i / 2 : i) % 2) ? "U" : "D") : d,
+      );
+      // How much of the bar the last chord is still sounding for.
+      const sound = hits.reduce(
+        (s, x) => s + Math.max(0, Math.min(x.pos + x.long, b.to) - Math.max(x.pos, b.from)),
+        0,
+      );
+      b.kind = b.slots.some((d) => d)
+        ? "strum"
+        : b.picks > 1
+          ? "pick"
+          : sound >= (b.to - b.from) / 2
+            ? "ring"
+            : "rest";
+    }
+    for (const x of hits) x.dir = bars[x.k].slots[x.slot];
+    return { u, bars, hits, total, find, edge };
   }
 
   // Which of the 12 notes sound in each quarter note, over all the instruments.
@@ -225,6 +341,6 @@ function tabReader(alphaTab) {
     return i + (t - beatTimes[i]) / (beatTimes[i + 1] - beatTimes[i]);
   }
 
-  return { read, players, playOrder, beats, lineUp, secondsAt, beatAtSeconds };
+  return { read, players, playOrder, beats, strums, strumBars, lineUp, secondsAt, beatAtSeconds };
 }
 if (typeof module !== "undefined") module.exports = tabReader;

@@ -325,6 +325,7 @@
     tuned = ["", "tuned down a half step", "tuned down a whole step"],
     bpmOf = (s) => Math.round((60 * (s.beats.length - 1)) / (s.beats[s.beats.length - 1] - s.beats[0]));
   const PRE = {
+    tab: "From the tab",
     song: "Suggested",
     down: "All down",
     eighth: "Down-up",
@@ -333,7 +334,7 @@
     mine: "My own",
   };
   const pat = (k) => {
-    if (k === "song") return S.found.slice();
+    if (k === "song" || k === "tab") return S.found.slice();
     if (k === "mine") return minePat() || S.found.slice();
     const n = S.meter * 2,
       a = Array(n).fill("");
@@ -355,6 +356,35 @@
   // The player's own pattern stays available while trying the others.
   const keepMine = () => Object.assign(S, { mine: S.strum.slice(), mineSub: sub(), preset: "mine" });
   const widen = (p) => p.flatMap((d) => [d, ""]);
+  // With a tab, the arrows can change from bar to bar. Gives those bars, or null when one pattern is used throughout.
+  const hasStrums = () => !!S.tab?.spans && !!S.tab.strums?.length,
+    usual = () => (hasStrums() ? "tab" : "song");
+  let plan = null;
+  function tabPlan() {
+    if (S.preset !== "tab" || picking() || !hasStrums()) return null;
+    const { strums, by, spans } = S.tab;
+    if (!plan || plan.strums !== strums || plan.by !== by || plan.meter !== S.meter)
+      plan = { strums, by, meter: S.meter, ...tabs.strumBars(strums, by, spans, S.meter) };
+    return plan;
+  }
+  // A tab of nearly the whole song leaves out a bar or two because nobody plays there. A shorter one says nothing
+  // about the rest, so the pattern the app heard is used for that.
+  const covers = (f, x) => (x >= 0 && x < f.total) || f.total > S.beats.length * 0.8;
+  function barOf(f, k) {
+    if (f.bars[k]) return f.bars[k];
+    const from = f.edge(k),
+      beat = Math.round(S.tab.at + from),
+      heard = !covers(f, from);
+    return {
+      from,
+      to: from + S.meter,
+      kind: heard ? "strum" : "rest",
+      slots: Array.from({ length: S.meter * f.u }, (_, i) => {
+        const part = ((i % f.u) * sub()) / f.u;
+        return !heard || part % 1 ? "" : S.strum[slotOf(beat + Math.floor(i / f.u), part)];
+      }),
+    };
+  }
   function mkBars() {
     bars = [];
     const p = mod(S.phase, S.meter);
@@ -378,6 +408,14 @@
     $("sync").hidden = true;
     $("ctl").hidden = false;
     S.preset ??= "song";
+    // A tab added before the arrows could follow it.
+    if (S.tab && !S.tab.spans)
+      withScore((score) => {
+        tabStrums(score);
+        slots();
+        paint(true);
+        save();
+      });
     undo = [];
     loop = null;
     loopTap = null;
@@ -932,12 +970,41 @@
       $("tbMsg").hidden = !S.tab || !text || view !== "tab";
     },
     // Rhythm players want the guitar with the chords, pickers the one without.
-    trackFor = (list) => {
+    trackFor = (list, part = S.part) => {
+      const last = list.find((t) => t.index === S.tab?.last?.[part]); // the one chosen before
+      if (last) return last;
       const g = list.filter((t) => t.rank === list[0].rank),
         named = (re) => g.find((t) => re.test(t.name));
-      if (S.part === "pick") return named(/lead|solo/i) || g.reduce((a, b) => (b.chords < a.chords ? b : a));
+      if (part === "pick") return named(/lead|solo/i) || g.reduce((a, b) => (b.chords < a.chords ? b : a));
       return named(/rhythm|chord|acoustic/i) || g.reduce((a, b) => (b.chords > a.chords ? b : a));
     };
+  // What someone reading this instrument is doing.
+  const partOf = (t) =>
+    /lead|solo/i.test(t.name) || t.rank
+      ? "pick"
+      : /rhythm|chord|acoustic/i.test(t.name) || t.strums >= 0.3
+        ? "rhythm"
+        : "pick";
+  // Takes the strums out of the tab: the guitar on show if it plays chords, otherwise the one that does.
+  function tabStrums(score, list = tabs.players(score)) {
+    const mine = list.find((t) => t.index === S.tab.track),
+      t = mine && partOf(mine) === "rhythm" ? mine : trackFor(list, "rhythm"),
+      order = tabs.playOrder(score),
+      hits = t.rank ? [] : tabs.strums(score, t.index, order),
+      many = hits.filter((x) => x.many).length;
+    S.tab.strums = many >= 8 && many >= hits.length * 0.2 ? hits : [];
+    S.tab.spans = order.map((b) => [b.from, b.to]);
+    if (S.preset === "song" || S.preset === "tab") S.preset = usual();
+  }
+  // Runs something that needs the tab itself, which may not have been opened yet.
+  async function withScore(run) {
+    const file = S.tab;
+    if (!file) return;
+    try {
+      await loadTabs();
+      if (S.tab === file) run(tabNow?.file === file ? tabNow.score : tabs.read(file.data));
+    } catch {} // the Tab view says what's wrong
+  }
   // Changes the beats and leaves the tab at the same moment in the song.
   function withTab(change) {
     const from = S.tab && tabs.secondsAt(S.beats, S.tab.at),
@@ -993,12 +1060,14 @@
     S.tab = {
       name,
       data: bytes,
-      track: trackFor(list).index,
       at: fit.at,
       by: fit.by,
       up: fit.up,
       sure: fit.fit >= 0.75,
     };
+    S.tab.track = trackFor(list).index;
+    tabStrums(score, list);
+    undo = []; // it would bring back the arrows from before the tab
     lining = false;
     redraw();
     keep();
@@ -1007,6 +1076,7 @@
     return true;
   }
 
+  const FAILED = "This tab couldn't be opened.";
   async function drawTab() {
     const on = view === "tab",
       file = S.tab;
@@ -1033,6 +1103,12 @@
         const score = tabNow?.file === file ? tabNow.score : tabs.read(file.data),
           order = tabs.playOrder(score),
           beats = tabs.beats(score, file.track, order);
+        if (!file.spans) {
+          tabStrums(score);
+          slots();
+        }
+        if (ctx && playing) hush(ctx.currentTime);
+        tabNote = -1;
         tabNow = {
           file,
           score,
@@ -1054,11 +1130,11 @@
       }
     } catch {
       tabNow = null;
-      tabSay("This tab couldn't be opened.");
+      tabSay(FAILED);
       return;
     }
     const note = "Take the capo off to play this tab.";
-    if (!$("tbMsg").textContent || $("tbMsg").textContent === note) tabSay(shift() > 0 ? note : "");
+    if (["", note, FAILED].includes($("tbMsg").textContent)) tabSay(shift() > 0 ? note : "");
     else $("tbMsg").hidden = false;
     tabAt = -2;
     tabPaint(pos());
@@ -1215,6 +1291,7 @@
   };
   const moveTab = (by) => {
     S.tab.at += by;
+    slots();
     tabAt = -2;
     resync();
     tabPaint(pos());
@@ -1243,9 +1320,15 @@
     $("dTab").close();
     $("file").click();
   };
+  // Choosing the lead guitar means picking, and the rhythm guitar means strumming.
   $("tbTrack").onchange = (e) => {
     S.tab.track = +e.target.value;
-    S.tab.chosen = true;
+    const list = tabs.players(tabNow.score);
+    S.part = partOf(list.find((t) => t.index === S.tab.track));
+    S.tab.last = { ...S.tab.last, [S.part]: S.tab.track };
+    tabStrums(tabNow.score, list);
+    if (ctx) hush(ctx.currentTime);
+    slots();
     drawTab();
     resync();
     save();
@@ -1279,7 +1362,8 @@
           : "<svg></svg>";
   function slots() {
     if (S.preset === "mine" && !S.mine) keepMine(); // saved by an older version
-    if (S.preset === "mine" && !minePat()) S.preset = "song";
+    if (S.preset === "mine" && !minePat()) S.preset = usual();
+    if (S.preset === "tab" && !hasStrums()) S.preset = "song";
     S.strum = pat(S.preset);
     const nm = { D: "down", U: "up", X: "stop the strings", "": "rest" };
     const u = sub(),
@@ -1292,14 +1376,19 @@
           .slice(h * n, (h + 1) * n)
           .map((d, i) => f(d, h * n + i))
           .join("");
+    const f = tabPlan();
+    rows = [];
+    strumAt = -1;
     const counts = Array.from({ length: S.meter }, (_, i) => `<span>${i + 1}</span>`).join("");
     $("slots").innerHTML = picking()
       ? `<div>${counts}</div>`
-      : halves
-          .map((h) => `<div>${each(h, (d) => `<span>${d ? arrow(d) : "<i></i>"}</span>`)}</div>`)
-          .join("");
-    $("slots").classList.toggle("fine", u === 4);
-    $("slots").classList.toggle("two", two && !picking());
+      : f
+        ? "<div></div><div></div>"
+        : halves
+            .map((h) => `<div>${each(h, (d) => `<span>${d ? arrow(d) : "<i></i>"}</span>`)}</div>`)
+            .join("");
+    $("slots").classList.toggle("fine", (f ? f.u : u) > 2);
+    $("slots").classList.toggle("two", (!!f || two) && !picking());
     $("slots").classList.toggle("counts", picking());
     $("slots").setAttribute(
       "aria-label",
@@ -1307,7 +1396,13 @@
     );
     $("partT").textContent = picking() ? "Picking" : "Strumming";
     $("strumBox").hidden = picking();
+    $("tabBox").hidden = S.preset !== "tab";
+    $("patBox").hidden = S.preset === "tab";
     $("pickBox").hidden = !picking();
+    $("pickBox").textContent = S.tab
+      ? "Follow the notes in the tab."
+      : "Follow the chord shapes and the beat. The app can't hear which strings to pick.";
+    $("partS").textContent = picking() ? "Picking" : "Strumming";
     for (const b of $("part").children)
       b.setAttribute("aria-pressed", (b.dataset.p === "pick") === picking());
     $("pads").style.gridTemplateColumns = `repeat(${S.meter * 2}, minmax(0, 1fr))`;
@@ -1326,10 +1421,37 @@
     press("sixt", u === 4);
     $("trim").hidden = S.level?.length !== S.found.length;
     $("preset").innerHTML = Object.entries(PRE)
-      .filter(([k]) => k !== "mine" || minePat())
+      .filter(([k]) => (k === "mine" ? minePat() : k !== "tab" || hasStrums()))
       .map(([k, v]) => `<button data-k="${k}" aria-pressed="${k === S.preset}">${v}</button>`)
       .join("");
     curSlot = -1;
+    if (f) drawRows(f, tabs.beatAtSeconds(S.beats, pos()) - S.tab.at);
+  }
+  // Following a tab: the bar being played is on top and the next one is under it. `x` is where in the tab we are.
+  let rows = [];
+  const WHY = { ring: "Let it ring", pick: "Picking", rest: "No strumming" };
+  function drawRows(f, x) {
+    const k = f.find(x),
+      b = barOf(f, k),
+      at = S.tab.at;
+    let next = at + b.to;
+    // At the end of a loop the next bar is the first one again.
+    if (loop && at + x < bars[loop[1]][1] && next >= bars[loop[1]][1] - 0.01) next = bars[loop[0]][0];
+    const k2 = f.find(next - at + 0.01);
+    if (rows[0] !== k || rows[1] !== k2) {
+      rows = [k, k2];
+      $("slots").innerHTML = rows
+        .map((n, j) => {
+          const { slots, kind } = barOf(f, n),
+            why = slots.some((d) => d) ? "" : WHY[kind] || "";
+          return `<div class="${why ? "none" : ""}${j ? " wait" : ""}">${slots
+            .map((d) => `<span>${d ? arrow(d) : why ? "" : "<i></i>"}</span>`)
+            .join("")}${why ? `<em>${why}</em>` : ""}</div>`;
+        })
+        .join("");
+      curSlot = -1;
+    }
+    return Math.min(b.slots.length - 1, Math.floor((x - b.from) * f.u + 0.03));
   }
   function neck(c, nx) {
     const el = $("neck"),
@@ -1538,10 +1660,11 @@
     }
     return lo;
   };
+  let strumAt = -1; // the next of the tab's strums to play
   let fresh = true; // just started or moved, so a picked chord should sound without waiting for the bar line
   function resync() {
     fresh = true;
-    tabNote = -1;
+    tabNote = strumAt = -1;
     const p = pos();
     nextSlot = Math.max(0, beatAt(p) * sub());
     while (slotT(nextSlot) < p - 0.02) nextSlot++;
@@ -1552,6 +1675,13 @@
     const list = tabNow.notes;
     if (tabNote < 0) tabNote = list.findIndex((n) => tabTime(n.at) >= p - 0.02);
     if (tabNote < 0) tabNote = list.length;
+    // Starting in the middle of a held note, so sound what's left of it.
+    if (fresh && vol > 0)
+      for (const n of list.slice(0, tabNote)) {
+        const left = tabTime(n.at + n.long) - p;
+        if (left > 0.3 && !n.muted) note(n.midi, ctx.currentTime, vol * 0.42, Math.min(4.8, left / rate));
+      }
+    fresh = false;
     for (; tabNote < list.length; tabNote++) {
       const n = list[tabNote],
         at = tabTime(n.at);
@@ -1559,6 +1689,28 @@
       const long = (tabTime(n.at + n.long) - at) / rate,
         t = Math.max(ctx.currentTime, ctx.currentTime + (at - p) / rate);
       if (vol > 0) note(n.midi, t, vol * 0.42, n.muted ? 0.05 : Math.min(4.8, Math.max(0.12, long)));
+    }
+  }
+  // The guide guitar playing the tab's strums, with the chords on screen.
+  function playStrums(f, p, end, l, vol) {
+    const time = (x) => tabs.secondsAt(S.beats, S.tab.at + x);
+    if (strumAt < 0) strumAt = f.hits.findIndex((x) => time(x.pos) >= p - 0.02);
+    if (strumAt < 0) strumAt = f.hits.length;
+    const chordAt = (x) =>
+        shown(S.chords[Math.min(S.chords.length - 1, Math.max(0, Math.floor(S.tab.at + x + 0.02)))]),
+      held = fresh && vol > 0 && f.hits[strumAt - 1],
+      left = held ? time(held.pos + held.long) - p : 0;
+    // Starting in the middle of a held chord, so sound what's left of it.
+    if (left > 0.3 && held.dir !== "X")
+      strum(chordAt(held.pos), held.dir, ctx.currentTime, vol, Math.min(4.8, left / rate));
+    fresh = false;
+    for (; strumAt < f.hits.length; strumAt++) {
+      const x = f.hits[strumAt],
+        at = time(x.pos);
+      if (at >= end || (l && at >= l[1] - 0.02)) return;
+      const t = Math.max(ctx.currentTime, ctx.currentTime + (at - p) / rate),
+        long = (time(x.pos + x.long) - at) / rate;
+      if (vol > 0) strum(chordAt(x.pos), x.dir, t, vol, Math.min(4.8, Math.max(0.12, long)));
     }
   }
   function run() {
@@ -1577,7 +1729,9 @@
     }
     const end = p + 0.14 * rate,
       vol = guideOn ? $("vGtr").value / 100 : 0;
+    const f = tabPlan();
     if (tabOn()) playTab(p, end, l, vol);
+    else if (f) playStrums(f, p, end, l, vol);
     while (slotT(nextSlot) < end && (!l || slotT(nextSlot) < l[1] - 0.02)) {
       const k = nextSlot++,
         t = Math.max(ctx.currentTime, ctx.currentTime + (slotT(k) - p) / rate),
@@ -1594,7 +1748,8 @@
           strum(c, "D", t, vol, Math.min(4.8, (slotT(k + barLen()) - slotT(k)) / rate));
           fresh = false;
         }
-      } else if (vol > 0 && S.strum[sl]) strum(shown(S.chords[i]), S.strum[sl], t, vol);
+      } else if (f && covers(f, i - S.tab.at)) continue;
+      else if (vol > 0 && S.strum[sl]) strum(shown(S.chords[i]), S.strum[sl], t, vol);
     }
   }
   const ICON = {
@@ -1701,7 +1856,7 @@
     }
     if (media) media.currentTime = t;
     fresh = true;
-    tabNote = -1;
+    tabNote = strumAt = -1;
     nextSlot = Math.max(0, beatAt(t) * sub());
     while (slotT(nextSlot) < t - 0.02) nextSlot++;
     paint();
@@ -1735,7 +1890,9 @@
     $("t0").textContent = mm(p);
     $("t1").textContent = mm(S.dur);
     let sl = -1;
-    if (i >= 0) {
+    const f = tabPlan();
+    if (f) sl = drawRows(f, tabs.beatAtSeconds(S.beats, p) - S.tab.at);
+    else if (i >= 0) {
       const u = sub();
       let part = u - 1;
       while (part && p < slotT(i * u + part) - 0.01) part--;
@@ -1747,7 +1904,8 @@
         on = playing && !counting;
       all[curSlot]?.classList.remove("on");
       if (on) all[sl]?.classList.add("on");
-      [...el.children].forEach((d, h) => d.classList.toggle("wait", on && Math.floor(sl / barLen()) !== h));
+      if (!f)
+        [...el.children].forEach((d, h) => d.classList.toggle("wait", on && Math.floor(sl / barLen()) !== h));
       curSlot = playing ? sl : -1;
     }
     tabPaint(p);
@@ -2135,7 +2293,7 @@
       if (mine && S.mineSub === 4 && r.sub === 2)
         Object.assign(r, { sub: 4, strum: widen(r.strum), level: r.level.flatMap((v) => [v, 0]) });
       withTab(() =>
-        Object.assign(S, fromAnalysis(r), { edited: false, tempo, preset: mine ? "mine" : "song" }),
+        Object.assign(S, fromAnalysis(r), { edited: false, tempo, preset: mine ? "mine" : usual() }),
       );
       redraw();
       seek(S.beats[0] || 0);
@@ -2783,7 +2941,7 @@
     if (S.tab) Object.assign(S.tab, { at: (S.tab.at - o) / 2, by: S.tab.by / 2 });
     S.found = sub() === 4 ? two.filter((_, i) => i % 2 === 0) : two;
     S.sub = 4;
-    S.preset = "song";
+    S.preset = usual();
     delete S.fine;
     delete S.level;
     done();
@@ -2809,7 +2967,7 @@
       n = both.length / 2;
     S.found = both.every((d, i) => d === both[(i + n) % both.length]) ? both.slice(0, n) : both;
     S.sub = 2;
-    S.preset = "song";
+    S.preset = usual();
     delete S.fine;
     delete S.level;
     done();
@@ -2821,7 +2979,7 @@
     S.phase = mod(S.phase, S.meter);
     S.found = S.meter === 4 ? ["D", "", "D", "U", "", "U", "D", "U"] : ["D", "", "D", "U", "D", "U"];
     if (sub() === 4) S.found = widen(S.found);
-    if (S.preset === "mine") S.preset = "song";
+    if (S.preset === "mine") S.preset = usual();
     delete S.fine;
     delete S.level;
     done();
@@ -3007,18 +3165,27 @@
   const setPart = (part) => {
     store.set("part", part); // only asked once, then the last answer is used for new songs
     if (S.part === part) return;
-    if (S.tab && !S.tab.chosen && tabNow?.file === S.tab) {
-      S.part = part;
-      S.tab.track = trackFor(tabs.players(tabNow.score)).index;
-      drawTab();
-    }
     fresh = true;
     S.part = part;
+    // Show the guitar that plays that part.
+    withScore((score) => {
+      const list = tabs.players(score);
+      const now = list.find((t) => t.index === S.tab.track) || list[0],
+        best = trackFor(list);
+      if (S.part !== part || best === now || (partOf(now) === part && !S.tab.last?.[part])) return;
+      S.tab.track = best.index;
+      tabStrums(score, list);
+      slots();
+      drawTab();
+      paint();
+      save();
+    });
     if (ctx) hush(ctx.currentTime);
     slots();
     paint();
     save();
   };
+  $("partS").onclick = () => setPart(picking() ? "rhythm" : "pick");
   $("part").onclick = (e) => {
     const b = e.target.closest("button");
     if (b) setPart(b.dataset.p);

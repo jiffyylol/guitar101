@@ -88,15 +88,15 @@
         ><button id="tbMore" aria-label="Move the tab later">▶</button
         ><button class="go" id="tbDone">Done</button>
       </div>
+      <div id="tbTools" class="pad" hidden>
+        <select id="tbTrack" aria-label="Instrument"></select>
+        <button id="tbLine">Fix timing</button
+        ><button id="tbOpts" aria-label="Change or remove this tab">•••</button>
+      </div>
       <div id="chart" class="pad">
         <div id="lyTools" hidden>
           <button class="go" id="lySync">Sync lyrics</button><button id="lyEdit">Edit</button>
           <span>Tap along once and they follow the song.</span>
-        </div>
-        <div id="tbTools" hidden>
-          <select id="tbTrack" aria-label="Instrument"></select>
-          <button id="tbLine">Fix timing</button
-          ><button id="tbOpts" aria-label="Change or remove this tab">•••</button>
         </div>
         <div id="tabv" hidden>
           <div class="empty" id="tbEmpty">
@@ -188,6 +188,7 @@
       </div>
       <div class="set"><span>Metronome</span><button id="click"></button></div>
       <div class="set"><span>3, 2, 1 before playing</span><button id="count"></button></div>
+      <div class="set"><span>You play</span><button id="partS"></button></div>
       <div class="set"><span>Left-handed</span><button id="lefty"></button></div>
       <div class="set" id="onlineL" hidden>
         <span>Find lyrics online<small>Sends the song's name and artist to LRCLIB</small></span
@@ -233,16 +234,20 @@
       <p id="pickBox">Follow the chord shapes and the beat. The app can't hear which strings to pick.</p>
       <div id="strumBox">
         <div class="row" id="preset"></div>
-        <p id="padT">Tap a beat to change it. × means stop the strings.</p>
-        <div id="pads"></div>
-        <details>
-          <summary>More</summary>
-          <div class="set" id="trim">
-            <span>Strums the app heard</span><button id="less">Fewer</button><button id="moreS">More</button>
-          </div>
-          <div class="set"><span>Sixteenth notes, for fast strumming</span><button id="sixt"></button></div>
-          <div class="set"><span>Pattern lasts two bars</span><button id="twoB"></button></div>
-        </details>
+        <p id="tabBox">The arrows follow the rhythm guitar in the tab, bar by bar.</p>
+        <div id="patBox">
+          <p id="padT">Tap a beat to change it. × means stop the strings.</p>
+          <div id="pads"></div>
+          <details>
+            <summary>More</summary>
+            <div class="set" id="trim">
+              <span>Strums the app heard</span><button id="less">Fewer</button
+              ><button id="moreS">More</button>
+            </div>
+            <div class="set"><span>Sixteenth notes, for fast strumming</span><button id="sixt"></button></div>
+            <div class="set"><span>Pattern lasts two bars</span><button id="twoB"></button></div>
+          </details>
+        </div>
       </div>
       <div class="row end"><button class="go" data-x>Done</button></div>
     </dialog>
