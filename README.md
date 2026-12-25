@@ -9,7 +9,7 @@ A web app that finds the chords in a song and plays along with you on guitar. I 
 - Finds the chords, beat, key and a suggested strumming pattern from an audio file
 - Works for strumming (shows the strums) or picking (shows the beat and chord shapes)
 - Can also listen to a song through the microphone, or play chords you type in
-- Opens Guitar Pro and MusicXML tabs, lines them up with the recording and follows along
+- Opens Guitar Pro and MusicXML tab files (you don't need the Guitar Pro program), lines them up with the recording and follows along
 - Counts down to every chord change
 - Scrolls pasted lyrics with each chord above the words
 - Picks up lyrics stored inside MP3, M4A and FLAC files, or from a `.lrc` file picked with the song

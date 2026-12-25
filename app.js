@@ -1016,8 +1016,15 @@
     $("tbEmpty").hidden = !!file;
     $("tbPage").hidden = !file;
     if (!on || !file) $("tbMsg").hidden = true;
-    $("tbFind").href =
-      "https://www.ultimate-guitar.com/search.php?search_type=title&value=" + encodeURIComponent(S.title);
+    // It searches song names only, so "Band - Song (Official Video)" has to become "Song".
+    const name = S.title
+      .replace(/_/g, " ")
+      .replace(/[([].*?[)\]]/g, " ")
+      .split(" - ")
+      .pop()
+      .replace(/\s+/g, " ")
+      .trim();
+    $("tbFind").href = "https://gprotab.net/en/search?type=song&q=" + encodeURIComponent(name || S.title);
     if (!on || !file) return;
     try {
       await loadTabs();
