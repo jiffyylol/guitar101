@@ -189,6 +189,10 @@
       <div class="set"><span>Metronome</span><button id="click"></button></div>
       <div class="set"><span>3, 2, 1 before playing</span><button id="count"></button></div>
       <div class="set"><span>Left-handed</span><button id="lefty"></button></div>
+      <div class="set" id="onlineL" hidden>
+        <span>Find lyrics online<small>Sends the song's name and artist to LRCLIB</small></span
+        ><button id="online"></button>
+      </div>
       <div class="row end">
         <button id="tune">Tuner</button><button id="fix">Fix a chord</button
         ><span id="lyMore" hidden
@@ -271,9 +275,28 @@
       <p>Paste the words, one line each.</p>
       <textarea id="lyT" aria-label="Lyrics"></textarea>
       <div class="row end">
-        <button id="lyFile" style="margin-inline-end: auto">Use a file</button
-        ><button id="lyDel">Remove</button><button data-x>Cancel</button
+        <button id="lyFile">Use a file</button><button id="lyFind" hidden>Search online</button
+        ><span style="flex: 1"></span><button id="lyDel">Remove</button><button data-x>Cancel</button
         ><button class="go" id="lyGo">Save</button>
+      </div>
+    </dialog>
+    <dialog id="dFind">
+      <h2>Find lyrics</h2>
+      <div id="fdAsk">
+        <p>
+          This looks on LRCLIB, a free lyrics site. It sends the song's name and artist, never the recording.
+        </p>
+        <div class="row end">
+          <button data-x>Not now</button><button class="go" id="fdOn">Turn on</button>
+        </div>
+      </div>
+      <div id="fdBox">
+        <form id="fdForm">
+          <input type="text" id="fdQ" aria-label="Song and artist" /><button class="go">Search</button>
+        </form>
+        <p id="fdSay" role="status"></p>
+        <div class="list" id="fdList"></div>
+        <div class="row end"><button data-x>Close</button></div>
       </div>
     </dialog>
     <dialog id="dSync">
@@ -355,6 +378,7 @@
     <script src="engine.js"></script>
     <script src="tags.js"></script>
     <script src="tab.js"></script>
+    <script src="lyrics.js"></script>
     <script src="app.js"></script>
   </body>
 </html>

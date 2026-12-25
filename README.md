@@ -13,14 +13,21 @@ A web app that finds the chords in a song and plays along with you on guitar. I 
 - Counts down to every chord change
 - Scrolls pasted lyrics with each chord above the words
 - Picks up lyrics stored inside MP3, M4A and FLAC files, or from a `.lrc` file picked with the song
+- Can look up synced lyrics on [LRCLIB](https://lrclib.net), if you turn that on
 - Keeps your songs on a home screen, saved in your browser
 - Shows every chord in the song on one page
 - Has a capo, lower tunings, slow-down, looping, simple chords, a metronome and a tuner
 - Lets you fix any chord it gets wrong: hold it down
 
-Everything runs in the browser. Songs and recordings are never uploaded.
+Everything runs in the browser. Songs and recordings are never uploaded. Looking up lyrics is off until you turn it on. It sends the song's name and artist to LRCLIB, and nothing else about the song.
 
-## Run it
+## Use it
+
+https://jiffyylol.github.io/guitar101/
+
+Songs are saved in the browser you added them with, so they don't move between devices.
+
+## Run it yourself
 
 There is nothing to install or build. You need Python 3 for the local server.
 
@@ -78,7 +85,7 @@ node test/score_real.js PATH  # scores real recordings, see the file for the dow
 - Songs that change speed partway drift out of time, and so do their tabs.
 - One strumming pattern is used for the whole song, even if the verse and chorus differ.
 - Some songs are heard at half or double speed. Tap the bpm to fix it.
-- Not every file has lyrics in it, and plain lyrics have to be synced by tapping along once.
+- Not every song has lyrics on LRCLIB or inside its file, and plain lyrics have to be synced by tapping along once.
 - 6/8 songs are read as 3/4 or 4/4. A pause in the middle of a song can shift the bar lines after it.
 - It can't read Spotify or YouTube links.
 
@@ -88,8 +95,9 @@ node test/score_real.js PATH  # scores real recordings, see the file for the dow
 | ------------------------- | --------------------------------------------------- |
 | `engine.js`               | Song analysis                                       |
 | `app.js`                  | Interface, playback, lyrics, recording, saved songs |
-| `tags.js`                 | Reads the title and lyrics inside a song file       |
+| `tags.js`                 | Reads the title, artist and lyrics in a song file   |
 | `tab.js`                  | Reads tab files and lines them up with the song     |
+| `lyrics.js`               | Looks up lyrics on LRCLIB                           |
 | `vendor/`                 | alphaTab and its music font                         |
 | `index.html`, `style.css` | Page and styles                                     |
 | `test/`                   | Quick test, test song generator and scoring         |
@@ -99,5 +107,7 @@ node test/score_real.js PATH  # scores real recordings, see the file for the dow
 The first version was written with Claude, from my idea and design feedback. The commit history shows what changed after that.
 
 ## License
+
+Lyrics belong to their songwriters and publishers. None are included here.
 
 MIT, except `vendor/`: [alphaTab](https://alphatab.net) draws the tabs and is under the MPL 2.0. The Bravura font is under the SIL Open Font License. alphaTab's credit in the score has to stay visible.

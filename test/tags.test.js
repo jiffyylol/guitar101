@@ -10,14 +10,15 @@ function mp3(...frames) {
     .buffer;
 }
 
-test("reads the title and plain lyrics from an MP3", () => {
+test("reads the title, artist and plain lyrics from an MP3", () => {
   const r = readTags(
     mp3(
       frame("TIT2", [0, ...latin("My song")]),
+      frame("TPE1", [0, ...latin("My band")]),
       frame("USLT", [0, ...latin("eng"), 0, ...latin("one\ntwo")]),
     ),
   );
-  assert.deepEqual(r, { title: "My song", lyrics: "one\ntwo" });
+  assert.deepEqual(r, { title: "My song", artist: "My band", lyrics: "one\ntwo" });
 });
 
 test("prefers timed lyrics and turns them into .lrc lines", () => {

@@ -453,6 +453,7 @@
     $("mode").className = S.simple ? "on" : "";
     press("simple", S.simple);
     press("lefty", lefty);
+    press("online", online());
     press("loop", !!loop);
     press("click", clickOn);
     press("count", countOn);
@@ -645,7 +646,12 @@
     if (view !== "lyr") return;
     if (!S.lyr) {
       $("chart").scrollTop = 0;
-      el.innerHTML = `<div class="empty"><h2>Add the lyrics</h2><p>They scroll as the song plays, with each chord above the words.</p><button class="go" id="lyAdd">Paste lyrics</button><p class="find"><a target="_blank" rel="noopener" href="https://lrclib.net/search/${encodeURIComponent(S.title)}">Find synced lyrics</a><br />Copy them there, paste them here.</p></div>`;
+      el.innerHTML = `<div class="empty"><h2>Add the lyrics</h2><p>They scroll as the song plays, with each chord above the words.</p>${
+        finder
+          ? '<button class="go" id="lyLook">Find lyrics</button> <button id="lyAdd">Paste them</button>'
+          : `<button class="go" id="lyAdd">Paste lyrics</button><p class="find"><a target="_blank" rel="noopener" href="https://lrclib.net/search/${encodeURIComponent(S.title)}">Find synced lyrics</a><br />Copy them there, paste them here.</p>`
+      }</div>`;
+      if (finder) $("lyLook").onclick = openFind;
       $("lyAdd").onclick = lyOpen;
       return;
     }
@@ -746,6 +752,91 @@
       behavior: playing && !matchMedia("(prefers-reduced-motion:reduce)").matches ? "smooth" : "auto",
     });
   }
+  // Looking lyrics up online. Off until someone turns it on, and only there if lyrics.js is.
+  const finder = typeof lyricFinder === "function" ? lyricFinder() : null,
+    online = () => !!finder && store.get("online", false),
+    // The length of a microphone recording says nothing about the song's.
+    lengthOf = (s) => (/^Recording \S/.test(s.title) ? 0 : s.dur);
+  function openFind() {
+    pause();
+    if ($("dLyr").open) $("dLyr").close();
+    $("fdAsk").hidden = online();
+    $("fdBox").hidden = !online();
+    $("fdQ").value = [S.artist, S.title].filter(Boolean).join(" - ");
+    $("fdSay").textContent = "";
+    $("fdList").replaceChildren();
+    if (!$("dFind").open) $("dFind").showModal();
+    if (online()) lookUp();
+  }
+  let looking = 0;
+  async function lookUp() {
+    const me = ++looking,
+      song = S,
+      text = $("fdQ").value.trim();
+    if (!text) return;
+    $("fdSay").textContent = "Searching";
+    $("fdList").replaceChildren();
+    let found;
+    try {
+      found = await finder.search(text, "", lengthOf(S));
+    } catch (err) {
+      if (me !== looking) return;
+      $("fdSay").textContent =
+        err.message === "busy"
+          ? "LRCLIB is busy. Try again in a minute."
+          : "Couldn't reach LRCLIB. Check your connection.";
+      return;
+    }
+    if (me !== looking || song !== S) return;
+    $("fdSay").textContent = found.length ? "" : "Nothing found. Try just the song's name.";
+    $("fdList").replaceChildren(
+      ...found.map((x) => {
+        const b = document.createElement("button"),
+          s = document.createElement("small");
+        b.textContent = x.name;
+        s.textContent = [x.artist, x.seconds && mm(x.seconds), x.synced ? "synced" : "not synced"]
+          .filter(Boolean)
+          .join(", ");
+        b.append(s);
+        b.onclick = () => {
+          if (song === S && setLyrics(x.text)) $("dFind").close();
+          else $("fdSay").textContent = "Those couldn't be used. Try another.";
+        };
+        return b;
+      }),
+    );
+  }
+  // For a song that was just added: uses the lyrics only if there's no doubt they're the right ones.
+  async function autoLyrics() {
+    const song = S;
+    if (!online() || S.lyr || !lengthOf(S)) return;
+    try {
+      const x = finder.sure(await finder.search(S.title, S.artist, S.dur));
+      if (!x || song !== S || S.lyr || sy || document.body.classList.contains("home")) return;
+      const was = view;
+      if (setLyrics(x.text) && was === "tab") {
+        view = "tab";
+        redraw();
+      }
+      toast("Lyrics added from LRCLIB");
+    } catch {} // the button is still there
+  }
+  $("onlineL").hidden = $("lyFind").hidden = !finder;
+  $("lyFind").onclick = openFind;
+  $("online").onclick = () => {
+    store.set("online", !online());
+    press("online", online());
+  };
+  $("fdOn").onclick = () => {
+    store.set("online", true);
+    press("online", true);
+    openFind();
+  };
+  $("fdForm").onsubmit = (e) => {
+    e.preventDefault();
+    lookUp();
+  };
+  $("dFind").onclose = () => looking++;
   const lyOpen = () => {
     pause();
     $("lyT").value = S.demo || !S.lyr ? "" : S.lyr.raw || S.lyr.lines.map((l) => l.x).join("\n");
@@ -2078,7 +2169,13 @@
       if (me !== job) return;
       const r = await analyse(y);
       if (me !== job) return;
-      const song = { id: Date.now(), title, part: store.get("part", "ask"), ...fromAnalysis(r) };
+      const song = {
+        id: Date.now(),
+        title,
+        artist: tags.artist,
+        part: store.get("part", "ask"),
+        ...fromAnalysis(r),
+      };
       blobNow = blob;
       $("dBusy").close();
       load(song, blob);
@@ -2197,6 +2294,7 @@
         }
         if (tab) await openTab(tab);
         used.add(words).add(tab);
+        if (songs.length > 1) await autoLyrics(); // one at a time, before moving on
       }
     } finally {
       adding = false;
@@ -2217,6 +2315,7 @@
     } else if (!failed.length) {
       if (S.part === "ask") askPart();
       else tipOnce();
+      autoLyrics();
     }
     if (later.length) addFiles(later.splice(0));
   }

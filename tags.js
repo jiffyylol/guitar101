@@ -1,4 +1,4 @@
-// Reads the title and any lyrics stored inside a song file (MP3, M4A/MP4 or FLAC).
+// Reads the title, artist and any lyrics stored inside a song file (MP3, M4A/MP4 or FLAC).
 // Timed lyrics come back as .lrc text, "[00:12.50] words", so the app can line them up by itself.
 // If the file times each word, those times come along as "<00:12.50>word".
 function readTags(buffer) {
@@ -57,6 +57,7 @@ function readTags(buffer) {
       at += head + size;
       const enc = d[0];
       if (id === "TIT2" || id === "TT2") found.title = text(d, 1, enc)[0].trim();
+      if (id === "TPE1" || id === "TP1") found.artist = text(d, 1, enc)[0].trim();
       if (id === "USLT" || id === "ULT") keep(text(d, text(d, 4, enc)[1], enc)[0]);
       if (id === "TXXX" || id === "TXX") {
         const [name, next] = text(d, 1, enc);
@@ -99,10 +100,10 @@ function readTags(buffer) {
         end = at + size;
       if (["moov", "udta", "ilst"].includes(type)) mp4(start, end);
       else if (type === "meta") mp4(ascii(start + 4, 4) === "hdlr" ? start : start + 4, end);
-      else if ((type === "\xa9lyr" || type === "\xa9nam") && ascii(start + 4, 4) === "data") {
+      else if (["\xa9lyr", "\xa9nam", "\xa9ART"].includes(type) && ascii(start + 4, 4) === "data") {
         const value = new TextDecoder().decode(bytes.subarray(start + 16, end));
         if (type === "\xa9lyr") keep(value);
-        else found.title = value.trim();
+        else found[type === "\xa9nam" ? "title" : "artist"] = value.trim();
       }
       at = end;
     }
@@ -127,6 +128,7 @@ function readTags(buffer) {
       for (let i = 0; i < count && p < at; i++) {
         const [, key, value] = /^([^=]*)=([^]*)$/.exec(next()) || [];
         if (/^title$/i.test(key)) found.title = value.trim();
+        if (/^artist$/i.test(key)) found.artist ??= value.trim();
         if (/^(un)?(synced)?lyrics$/i.test(key)) keep(value);
       }
     }
