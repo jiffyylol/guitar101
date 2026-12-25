@@ -7,7 +7,7 @@ A web app that finds the chords in a song and plays along with you on guitar. I 
 ## What it does
 
 - Finds the chords, beat, key and a suggested strumming pattern from an audio file
-- Asks if you're playing rhythm or picking. Rhythm shows strums, picking shows the chord shapes and the beat
+- Works for strumming (shows the strums) or picking (shows the beat and chord shapes)
 - Can also listen to a song through the microphone, or play chords you type in
 - Opens Guitar Pro and MusicXML tabs, lines them up with the recording and follows along
 - Counts down to every chord change
@@ -16,7 +16,7 @@ A web app that finds the chords in a song and plays along with you on guitar. I 
 - Keeps your songs on a home screen, saved in your browser
 - Shows every chord in the song on one page
 - Has a capo, lower tunings, slow-down, looping, simple chords, a metronome and a tuner
-- Lets you fix any chord it gets wrong
+- Lets you fix any chord it gets wrong: hold it down
 
 Everything runs in the browser. Songs and recordings are never uploaded.
 
@@ -74,7 +74,8 @@ node test/score_real.js PATH  # scores real recordings, see the file for the dow
 - With two guitars it can't tell the lead from the rhythm. It mixes them together, may miss quick strums, and doesn't show which strings to pick.
 - It can mark where the strings are stopped (×), but only where the guitar is clear.
 - It can follow a tab but not write one. In tests on made-up full-band songs, the open-source Basic Pitch model scored about 70% on the lead guitar's notes, which isn't good enough to learn from.
-- A tab for a different version of the song won't line up. In tests, 41 of 46 lined up by themselves. The Line up button fixes the rest by hand.
+- A tab for a different version of the song won't line up. In tests, 41 of 46 lined up by themselves. The Fix timing button helps with the rest.
+- Songs that change speed partway drift out of time, and so do their tabs.
 - One strumming pattern is used for the whole song, even if the verse and chorus differ.
 - Some songs are heard at half or double speed. Tap the bpm to fix it.
 - Not every file has lyrics in it, and plain lyrics have to be synced by tapping along once.

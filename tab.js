@@ -11,11 +11,33 @@ function tabReader(alphaTab) {
     return score;
   }
 
-  // Instruments with strings, as [index, name]. Drums, keys and vocals have no tab to show.
-  const players = (score) =>
-    score.tracks
-      .filter((t) => t.staves.some((s) => !s.isPercussion && s.tuning.length))
-      .map((t) => [t.index, t.name.trim() || `Track ${t.index + 1}`]);
+  // Instruments with strings, as [index, name], the most useful first: guitars, then basses, then the rest.
+  // Guitar Pro gives strings to pianos and singers too, and some tracks have no notes at all.
+  function players(score) {
+    const list = score.tracks
+        .filter((t) => t.staves.some((s) => !s.isPercussion && s.tuning.length))
+        .map((t) => {
+          const p = t.playbackInfo.program,
+            notes = t.staves.flatMap((s) => s.bars.flatMap((b) => b.voices.flatMap((v) => v.beats))),
+            played = notes.filter((b) => b.notes.length),
+            kind = p >= 24 && p <= 31 ? "Guitar" : p >= 32 && p <= 39 ? "Bass" : "";
+          return {
+            index: t.index,
+            name: t.name.trim() || kind || `Track ${t.index + 1}`,
+            rank: !played.length ? 3 : kind === "Guitar" ? 0 : kind === "Bass" ? 1 : 2,
+            chords: played.filter((b) => b.notes.length > 2).length / (played.length || 1),
+          };
+        }),
+      seen = {};
+    for (const t of list) seen[t.name] = (seen[t.name] || 0) + 1;
+    const count = {};
+    return list
+      .map((t) => ({
+        ...t,
+        name: seen[t.name] > 1 ? `${t.name} ${(count[t.name] = (count[t.name] || 0) + 1)}` : t.name,
+      }))
+      .sort((a, b) => a.rank - b.rank || a.index - b.index);
+  }
 
   // The bars in the order they are played, with repeats written out. Times are in quarter notes.
   function playOrder(score) {
@@ -31,24 +53,41 @@ function tabReader(alphaTab) {
       from: m.start / QUARTER,
       to: m.end / QUARTER,
       base: m.masterBar.start / QUARTER,
+      when: m.masterBar.tripletFeel ? starts(m) : new Map(),
     }));
   }
 
+  // Where each beat really starts within its bar. Differs from the page when the tab is swung.
+  function starts(m) {
+    const out = new Map();
+    for (let b = m.firstBeat; b; b = b.nextBeat)
+      for (const h of b.highlightedBeats) if (!out.has(h.beat)) out.set(h.beat, h.playbackStart / QUARTER);
+    return out;
+  }
+  // A bar marked % repeats the one (or two) before it. Gives the bar that is really played.
+  const source = (bars, i) => {
+    for (let k = 0; bars[i]?.simileMark && i > 0 && k < 999; k++) i -= bars[i].simileMark === 1 ? 1 : 2;
+    return Math.max(0, i);
+  };
   // Every beat of one instrument in the order it is played: where it starts, how long it lasts and its notes.
   function beats(score, track, order = playOrder(score)) {
     const out = [];
-    for (const { bar, from, to, base } of order) {
+    for (const { bar, from, to, base, when } of order) {
       const before = out.length;
-      for (const staff of score.tracks[track].staves)
-        (staff.bars[bar]?.voices || []).forEach((voice, v) => {
+      for (const staff of score.tracks[track].staves) {
+        const src = source(staff.bars, bar),
+          shift = src === bar ? base : score.masterBars[src].start / QUARTER;
+        (staff.bars[src]?.voices || []).forEach((voice, v) => {
           if (voice.isEmpty) return;
           for (const b of voice.beats) {
-            const at = from + b.absolutePlaybackStart / QUARTER - base;
+            const at =
+              from + ((b.graceType === 0 ? when.get(b) : null) ?? b.absolutePlaybackStart / QUARTER - shift);
             if (at >= to - 0.001) continue;
             out.push({
               at,
               long: b.playbackDuration / QUARTER,
-              beat: b,
+              beat: src === bar ? b : null,
+              part: (at - from) / (to - from), // how far into the bar
               bar,
               main: v === 0,
               notes: staff.isPercussion
@@ -59,6 +98,7 @@ function tabReader(alphaTab) {
             });
           }
         });
+      }
       // A blank bar still needs somewhere for the marker to be.
       if (!out.slice(before).some((b) => b.main))
         out.push({ at: from, long: to - from, beat: null, bar, main: true, notes: [] });
@@ -81,7 +121,7 @@ function tabReader(alphaTab) {
       for (const b of beats(score, t.index, order))
         for (const n of b.notes) {
           if (n.muted) continue;
-          for (let q = Math.floor(b.at); q < b.at + n.long && q < total; q++)
+          for (let q = Math.max(0, Math.floor(b.at)); q < b.at + n.long && q < total; q++)
             out[q][((n.midi % 12) + 12) % 12] += Math.min(q + 1, b.at + n.long) - Math.max(q, b.at);
         }
     return out;
@@ -150,10 +190,20 @@ function tabReader(alphaTab) {
           }
           const onBar = (((at - song.phase) % song.meter) + song.meter) % song.meter === 0,
             s = sum + (onBar ? 0.02 * both : 0) - 0.01 * Math.abs(at - first) - (up ? 0.03 * both : 0);
+          if (both < Math.min(8, song.chords.filter((c) => c).length, slots.filter((v) => v).length))
+            continue;
           if (s > best.score) best = { score: s, at: at + part, by, up, fit: both ? sum / both + 0.55 : 0 };
         }
       }
     }
+    // Nothing really matches, so start at the first chord and leave the rest to Fix timing.
+    if (!(best.fit >= 0.6))
+      best = {
+        at: first,
+        by: [1, 2, 0.5].sort((a, b) => off(a) - off(b))[0],
+        up: 0,
+        fit: Math.min(best.fit, 0.5),
+      };
     return { at: best.at, by: best.by, up: best.up, fit: best.fit };
   }
 

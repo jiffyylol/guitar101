@@ -302,12 +302,14 @@
     curSlot = -1,
     loop = null,
     loopTap = null,
+    loopSet = false, // both ends chosen
     lefty = store.get("lefty", false),
     clickOn = false,
     countOn = store.get("count2", true),
     view = "ch",
     hold = 0,
     sy = null,
+    dragging = false, // the position slider
     cards = [],
     openC = null,
     rate = 1;
@@ -332,6 +334,7 @@
   };
   const pat = (k) => {
     if (k === "song") return S.found.slice();
+    if (k === "mine") return minePat() || S.found.slice();
     const n = S.meter * 2,
       a = Array(n).fill("");
     let p;
@@ -342,6 +345,15 @@
     else p = n === 8 ? ["D", "", "D", "U", "", "U", "D", "U"] : ["D", "", "D", "U", "D", "U"];
     return sub() === 4 ? widen(p) : p;
   };
+  // The player's own pattern in the current grid, or nothing if it was made for another number of beats.
+  const minePat = () => {
+    if (!S.mine) return null;
+    const p =
+      S.mineSub === sub() ? S.mine : sub() === 4 ? widen(S.mine) : S.mine.filter((_, i) => i % 2 === 0);
+    return fits(p) ? p.slice() : null;
+  };
+  // The player's own pattern stays available while trying the others.
+  const keepMine = () => Object.assign(S, { mine: S.strum.slice(), mineSub: sub(), preset: "mine" });
   const widen = (p) => p.flatMap((d) => [d, ""]);
   function mkBars() {
     bars = [];
@@ -352,6 +364,7 @@
   function dur() {
     return S.dur;
   }
+  let ready = false; // set once the page has started
   function load(song, blob) {
     pause();
     S = song;
@@ -360,7 +373,7 @@
       S.v = 2;
       S.simple = false;
     }
-    view = S.tab ? "tab" : S.lyr ? "lyr" : "ch";
+    view = S.view || (S.tab ? "tab" : S.lyr ? "lyr" : "ch");
     sy = null;
     $("sync").hidden = true;
     $("ctl").hidden = false;
@@ -370,6 +383,7 @@
     loopTap = null;
     lining = false;
     tabSay("");
+    $("toast").hidden = true;
     if (media) {
       URL.revokeObjectURL(media.src);
       media = null;
@@ -380,9 +394,16 @@
       media.preload = "auto";
       const m = media;
       m.onpause = () => {
-        if (m === media && playing && !counting && !m.ended) pause(); // headset button or media key
+        if (m === media && m.paused && playing && !counting && !m.ended) pause(); // headset button or media key
+      };
+      // Play pressed on a headset: start properly, with the count-in and the chords.
+      m.onplay = () => {
+        if (m !== media || playing || m.paused) return;
+        m.pause();
+        if (!document.body.classList.contains("home")) start();
       };
       media.onended = () => {
+        if (sy) return syEnd();
         if (loop && playing) {
           seek(loopT()[0]);
           media.play();
@@ -395,9 +416,10 @@
     $("songL").hidden = !blob;
     // Typed songs have no recording, so the guide guitar always plays them.
     guideOn = blob ? store.get("guide", false) || !origOn : true;
+    goIn();
     document.body.classList.remove("home");
     clock.pos = 0;
-    setRate(rate);
+    setRate(S.rate || 1);
     redraw();
     seek(S.beats[0] || 0);
   }
@@ -412,15 +434,19 @@
   };
   function redraw() {
     mkBars();
+    S.view = view;
     $("title").textContent = S.title;
     const plain = !S.chords.some((c) => c && c[1] && c[1] !== "m");
-    $("mode").textContent = [
-      S.simple ? (plain ? "Simple chords, already simple" : "Simple chords") : "Original chords",
-      S.capo && `capo ${S.capo}`,
-      tuned[-S.tune || 0],
-    ]
-      .filter(Boolean)
-      .join(", ");
+    const moved = [S.capo && `capo ${S.capo}`, tuned[-S.tune || 0]].filter(Boolean),
+      kind = S.simple
+        ? plain
+          ? "Simple chords, already simple"
+          : "Simple chords"
+        : moved.length
+          ? ""
+          : "Original chords",
+      line = [kind, ...moved].filter(Boolean).join(", ");
+    $("mode").textContent = line[0].toUpperCase() + line.slice(1);
     $("bpm").textContent = `${bpmOf(S)} bpm`;
     $("bpmN").textContent = `${bpmOf(S)} bpm`;
     for (const b of $("tunes").children) b.setAttribute("aria-pressed", +b.dataset.t === (S.tune || 0));
@@ -432,7 +458,7 @@
     press("count", countOn);
     press("orig", origOn);
     press("guide", guideOn);
-    $("nameL").hidden = !S.id;
+    $("nameL").hidden = $("del").hidden = !S.id;
     $("name").value = S.title;
     $("capoV").textContent = S.capo || "None";
     $("capoN").textContent = S.capo || "None";
@@ -445,6 +471,9 @@
         : "");
     const L = view === "lyr";
     $("tabL").setAttribute("aria-selected", L);
+    // A plus sign shows there's nothing there yet.
+    $("tabL").textContent = S.lyr ? "Lyrics" : "+ Lyrics";
+    $("tabT").textContent = S.tab ? "Tab" : "+ Tab";
     $("tabC").setAttribute("aria-selected", view === "ch");
     $("tabO").setAttribute("aria-selected", view === "ov");
     $("lyr").hidden = !L;
@@ -452,18 +481,24 @@
     $("ov").hidden = view !== "ov";
     $("tabT").setAttribute("aria-selected", view === "tab");
     $("tabv").hidden = view !== "tab";
+    document.body.classList.toggle("syncing", !!sy);
     document.body.classList.toggle("tabbing", view === "tab" && !!S.tab);
-    $("lyTools").hidden = !(L && S.lyr) || !!sy || !!loop;
+    $("lyTools").hidden = !(L && S.lyr && !S.lyr.sync) || !!sy;
+    $("lyMore").hidden = !S.lyr;
     $("hint").classList.toggle("minor", !loop);
-    $("hint").textContent = loop
-      ? loopTap === null
-        ? "Tap two parts to change"
-        : "Now tap the last part"
-      : S.demo
-        ? "Example"
-        : L && S.lyr && !S.lyr.sync && !sy
-          ? "Not synced yet"
-          : "";
+    const part = view === "lyr" ? "line" : "bar";
+    $("hint").textContent =
+      view === "ov"
+        ? ""
+        : loopSet && loop
+          ? `Repeating bar${loop[0] === loop[1] ? "" : "s"} ${loop[0] + 1}${loop[0] === loop[1] ? "" : ` to ${loop[1] + 1}`}. Tap to change`
+          : loop
+            ? loopTap === null
+              ? `Tap the first and last ${part}`
+              : `Now tap the last ${part}`
+            : S.demo
+              ? "Example"
+              : "";
     $("bars").innerHTML = bars
       .map(([a, z], i) => {
         let h = "",
@@ -610,19 +645,20 @@
     if (view !== "lyr") return;
     if (!S.lyr) {
       $("chart").scrollTop = 0;
-      el.innerHTML =
-        '<div class="empty"><h2>Sing along too</h2><p>Paste the lyrics and they scroll as the song plays, with each chord above the words.</p><button class="go" id="lyAdd">Add lyrics</button></div>';
+      el.innerHTML = `<div class="empty"><h2>Add the lyrics</h2><p>They scroll as the song plays, with each chord above the words.</p><button class="go" id="lyAdd">Paste lyrics</button><p class="find"><a target="_blank" rel="noopener" href="https://lrclib.net/search/${encodeURIComponent(S.title)}">Find synced lyrics</a><br />Copy them there, paste them here.</p></div>`;
       $("lyAdd").onclick = lyOpen;
       return;
     }
     const l = sung(),
       ch = [];
     let pr = null;
-    S.beats.forEach((t, i) => {
-      const c = shown(S.chords[i]);
-      if (c && !eq(c, pr)) ch.push({ i, t, c });
-      if (c) pr = c;
-    });
+    // Until the lines are timed, a chord over a word would be a guess.
+    if (S.lyr.sync)
+      S.beats.forEach((t, i) => {
+        const c = shown(S.chords[i]);
+        if (c && !eq(c, pr)) ch.push({ i, t, c });
+        if (c) pr = c;
+      });
     const chord = (o, held) => `<b data-i="${o.i}" class="${held ? "held" : ""}">${label(o.c)}</b>`,
       row = (cs) => `<span class="w run"><i>${cs.map((o) => chord(o)).join("")}</i></span>`,
       near = 0.35;
@@ -702,11 +738,11 @@
       }),
     );
   }
-  function follow(el) {
+  function follow(el, gap) {
     if (!el || Date.now() < hold) return;
     const c = $("chart");
     c.scrollTo({
-      top: Math.max(0, el.offsetTop - c.clientHeight * 0.22),
+      top: Math.max(0, el.offsetTop - (gap ?? c.clientHeight * 0.22)),
       behavior: playing && !matchMedia("(prefers-reduced-motion:reduce)").matches ? "smooth" : "auto",
     });
   }
@@ -741,11 +777,20 @@
     const now = shift();
     $("best").hidden = b === now || cost(now) - cost(b) < 0.08;
     $("best").textContent =
-      b > 0 ? `Use capo ${b} (easiest)` : b ? `${TUNINGS[-b]} (easiest)` : "No capo is easiest";
+      b > 0 ? `Use capo ${b} (easiest)` : b ? `${TUNINGS[-b]} (easiest)` : "Use no capo (easiest)";
     $("best").dataset.n = b;
+    // Judged on the shapes alone, not the bother of putting the capo on.
+    const shapesAt = (n) => cost(n) - effort(n),
+      gain = shapesAt(0) - shapesAt(now);
     $("capoT").textContent = $("best").hidden
       ? "This is a good spot for this song."
-      : "Same song, easier shapes.";
+      : !now
+        ? "Same song, but the shapes could be easier."
+        : gain > 0.02
+          ? "Same song, easier shapes."
+          : gain < -0.02
+            ? "Same song, harder shapes."
+            : "Same song, different shapes.";
   }
 
   /* ---------- tabs ---------- */
@@ -755,7 +800,7 @@
     tabNow = null, // the tab being shown: its file, bars, beats and notes
     tabApi = null,
     tabSpots = [], // where each beat is on the page
-    tabAt = -1,
+    tabAt = -2,
     tabNote = 0,
     lining = false;
   const TAB_FILE = /\.(gp|gp3|gp4|gp5|gpx|xml|musicxml|mxl|capx)$/i;
@@ -795,7 +840,13 @@
       $("tbMsg").textContent = S.tab ? text : "";
       $("tbMsg").hidden = !S.tab || !text || view !== "tab";
     },
-    leadOf = (list) => (S.part === "pick" && list.find(([, n]) => /lead|solo/i.test(n))) || list[0];
+    // Rhythm players want the guitar with the chords, pickers the one without.
+    trackFor = (list) => {
+      const g = list.filter((t) => t.rank === list[0].rank),
+        named = (re) => g.find((t) => re.test(t.name));
+      if (S.part === "pick") return named(/lead|solo/i) || g.reduce((a, b) => (b.chords < a.chords ? b : a));
+      return named(/rhythm|chord|acoustic/i) || g.reduce((a, b) => (b.chords > a.chords ? b : a));
+    };
   // Changes the beats and leaves the tab at the same moment in the song.
   function withTab(change) {
     const from = S.tab && tabs.secondsAt(S.beats, S.tab.at),
@@ -814,9 +865,13 @@
     redraw();
     tabSay("Reading the tab");
     let score;
+    let list, fit;
     try {
       await loadTabs();
+      if (song !== S) return false;
       score = tabs.read(bytes);
+      list = tabs.players(score);
+      if (list.length) fit = tabs.lineUp(score, S);
     } catch (e) {
       tabSay(
         e.message === "lib"
@@ -825,13 +880,10 @@
       );
       return false;
     }
-    if (song !== S) return false;
-    const list = tabs.players(score);
     if (!list.length) {
-      tabSay("There's no guitar part in that file.");
+      tabSay("There's no guitar tab in that file.");
       return false;
     }
-    let fit = tabs.lineUp(score, S);
     // The tab knows the real tempo. If the app misheard the song, listen again at that speed.
     if (![0.5, 1, 2].includes(fit.by) && blobNow && !S.edited) {
       const was = fit;
@@ -839,20 +891,28 @@
         if (song !== S) return false;
         fit = tabs.lineUp(score, S);
         // Only believe the tab about the tempo if everything then falls into place.
-        if (fit.fit < Math.max(0.7, was.fit + 0.03)) {
-          $("undo").onclick();
+        if (fit.fit < Math.max(0.6, was.fit + 0.05)) {
+          stepBack();
           S.edited = false;
           fit = was;
         }
       }
       if (song !== S) return false;
     }
-    S.tab = { name, data: bytes, track: leadOf(list)[0], at: fit.at, by: fit.by, up: fit.up };
+    S.tab = {
+      name,
+      data: bytes,
+      track: trackFor(list).index,
+      at: fit.at,
+      by: fit.by,
+      up: fit.up,
+      sure: fit.fit >= 0.75,
+    };
     lining = false;
     redraw();
     keep();
     // A poor match usually means a different version of the song.
-    tabSay(fit.fit < 0.75 ? "This tab may not match. Try Line up." : "");
+    tabSay(fit.fit < 0.75 ? "This tab may not match. Try Fix timing." : "");
     return true;
   }
 
@@ -860,6 +920,7 @@
     const on = view === "tab",
       file = S.tab;
     $("tbTools").hidden = !on || !file || lining;
+    $("tbLine").hidden = !file || file.sure !== false;
     $("tbMove").hidden = !on || !file || !lining;
     $("tbEmpty").hidden = !!file;
     $("tbPage").hidden = !file;
@@ -882,14 +943,14 @@
           beats: beats.filter((b) => b.main),
           notes: beats.flatMap((b) =>
             // The guide follows the recording if the band tuned down.
-            b.notes.map((n) => ({ ...n, midi: n.midi + (file.up || 0), at: b.at })),
+            b.notes.map((n) => ({ ...n, midi: n.midi + (file.up || 0), at: b.at, bar: b.bar })),
           ),
         };
         tabSpots = [];
         $("tbBar").hidden = $("tbCur").hidden = true;
         $("tbLoop").textContent = "";
         $("tbTrack").replaceChildren(
-          ...tabs.players(score).map(([i, n]) => new Option(n, i, false, i === file.track)),
+          ...tabs.players(score).map((t) => new Option(t.name, t.index, false, t.index === file.track)),
         );
         showScore();
       }
@@ -898,7 +959,10 @@
       tabSay("This tab couldn't be opened.");
       return;
     }
-    tabAt = -1;
+    const note = "Take the capo off to play this tab.";
+    if (!$("tbMsg").textContent || $("tbMsg").textContent === note) tabSay(shift() > 0 ? note : "");
+    else $("tbMsg").hidden = false;
+    tabAt = -2;
     tabPaint(pos());
   }
   function showScore() {
@@ -943,13 +1007,20 @@
     tabApi.postRenderFinished.on(() => {
       const look = tabApi.boundsLookup;
       if (!look || !tabNow) return;
+      const busy = new Set(tabNow.notes.map((n) => n.bar));
       tabSpots = tabNow.beats.map((b) => {
         const s = b.beat && look.findBeat(b.beat),
           bar = (s ? s.barBounds.masterBarBounds : look.findMasterBarByIndex(b.bar))?.visualBounds;
         if (!bar) return null;
-        return { x: s ? s.onNotesX : bar.x + 12, y: bar.y, h: bar.h, left: bar.x, right: bar.x + bar.w };
+        return {
+          x: s && busy.has(b.bar) ? s.onNotesX : bar.x + 12 + (b.part || 0) * (bar.w - 12),
+          y: bar.y,
+          h: bar.h,
+          left: bar.x,
+          right: bar.x + bar.w,
+        };
       });
-      tabAt = -1;
+      tabAt = -2;
       tabPaint(pos());
     });
     $("score").setAttribute("aria-label", "Tab for " + $("tbTrack").selectedOptions[0].textContent);
@@ -986,7 +1057,7 @@
     if (!over) {
       const next = list[k + 1]?.at ?? tabNow.order.at(-1).to,
         part = Math.min(1, Math.max(0, (q - list[k].at) / (next - list[k].at || 1))),
-        to = n && n.y === s.y && n.x > s.x ? n.x : s.right;
+        to = n && n.y === s.y && n.left === s.left && n.x > s.x ? n.x : s.right;
       $("tbCur").style.cssText = `left:${s.x + (to - s.x) * part}px;top:${s.y - 8}px;height:${s.h + 16}px`;
       $("tbBar").style.cssText =
         `left:${s.left}px;width:${s.right - s.left}px;top:${s.y - 8}px;height:${s.h + 16}px`;
@@ -994,7 +1065,7 @@
     if (tabAt === k) return;
     const moved = tabAt < 0 || tabSpots[tabAt]?.y !== s.y;
     tabAt = k;
-    if (moved) follow({ offsetTop: $("tbPage").offsetTop + s.y });
+    if (moved) follow({ offsetTop: $("tbPage").offsetTop + s.y }, 14);
     drawTabLoop();
   }
   function drawTabLoop() {
@@ -1046,17 +1117,21 @@
   };
   const moveTab = (by) => {
     S.tab.at += by;
-    tabAt = -1;
+    tabAt = -2;
     resync();
     tabPaint(pos());
     save();
   };
-  $("tbLess").onclick = () => moveTab(-0.5);
-  $("tbMore").onclick = () => moveTab(0.5);
-  $("tbLine").onclick = $("tbDone").onclick = () => {
-    lining = !lining;
-    redraw();
-  };
+  $("tbLess").onclick = () => moveTab(-0.25);
+  $("tbMore").onclick = () => moveTab(0.25);
+  $("tbLine").onclick =
+    $("tbLine2").onclick =
+    $("tbDone").onclick =
+      () => {
+        $("dTab").close();
+        lining = !lining;
+        redraw();
+      };
   $("tbOpts").onclick = () => $("dTab").showModal();
   $("tbDel").onclick = () => {
     $("dTab").close();
@@ -1079,6 +1154,22 @@
   };
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => tabOn() && showScore());
 
+  // A short message at the bottom, with Undo when there's something to undo.
+  let toastT = 0;
+  function toast(text, canUndo) {
+    $("toast").querySelector("span").textContent = text;
+    $("toastU").hidden = !canUndo;
+    $("toast").hidden = false;
+    try {
+      $("toast").hidePopover();
+    } catch {}
+    try {
+      $("toast").showPopover(); // above any open window
+    } catch {}
+    clearTimeout(toastT);
+    toastT = setTimeout(() => ($("toast").hidden = true), canUndo ? 6000 : 4000);
+  }
+
   /* ---------- drawing ---------- */
   const arrow = (d) =>
     d === "D"
@@ -1089,7 +1180,9 @@
           ? '<svg viewBox="0 0 24 34"><path d="M4 9l16 16M20 9L4 25" stroke="currentColor" stroke-width="4"/></svg>'
           : "<svg></svg>";
   function slots() {
-    if (S.preset !== "mine" || !fits(S.strum)) S.strum = pat(S.preset === "mine" ? "song" : S.preset);
+    if (S.preset === "mine" && !S.mine) keepMine(); // saved by an older version
+    if (S.preset === "mine" && !minePat()) S.preset = "song";
+    S.strum = pat(S.preset);
     const nm = { D: "down", U: "up", X: "stop the strings", "": "rest" };
     const u = sub(),
       n = barLen(),
@@ -1135,7 +1228,7 @@
     press("sixt", u === 4);
     $("trim").hidden = S.level?.length !== S.found.length;
     $("preset").innerHTML = Object.entries(PRE)
-      .filter(([k]) => k !== "mine" || S.preset === "mine")
+      .filter(([k]) => k !== "mine" || minePat())
       .map(([k, v]) => `<button data-k="${k}" aria-pressed="${k === S.preset}">${v}</button>`)
       .join("");
     curSlot = -1;
@@ -1379,6 +1472,7 @@
       p = l[0];
     }
     if (p >= S.dur - 0.02 && !media) {
+      if (sy) return syEnd();
       pause();
       seek(0);
       return;
@@ -1413,7 +1507,26 @@
       $("play").innerHTML = on ? ICON.pause : ICON.play;
       $("play").setAttribute("aria-label", on ? "Pause" : "Play");
     };
-  let nums = [];
+  let nums = [],
+    lock = null;
+  // Keeps the phone's screen on while playing, where the browser allows it.
+  async function awake(on) {
+    try {
+      if (on && !lock) {
+        const l = await navigator.wakeLock?.request("screen");
+        if (playing && !lock) lock = l;
+        else l?.release();
+      } else if (!on && lock) {
+        lock.release();
+        lock = null;
+      }
+    } catch {}
+  }
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden || !playing) return;
+    lock = null; // the browser drops it while the page is hidden
+    awake(true);
+  });
   function start() {
     const b = () => {
       counting = null;
@@ -1422,7 +1535,8 @@
       if (media) {
         media.currentTime = clock.pos;
         media.muted = !origOn;
-        media.play().catch(() => {
+        media.play().catch((err) => {
+          if (err.name === "AbortError") return; // paused again straight away
           pause();
           $("hint").textContent = "The browser blocked playback. Press play again.";
         });
@@ -1438,6 +1552,7 @@
     }
     playing = true;
     face(true);
+    awake(true);
     timer = setInterval(run, 25);
     if (countOn) {
       if (media) {
@@ -1472,6 +1587,7 @@
     $("num").hidden = true;
     counting = null;
     playing = false;
+    awake(false);
     clearInterval(timer);
     media?.pause();
     if (ctx) hush(ctx.currentTime);
@@ -1495,6 +1611,7 @@
   function setRate(r) {
     const p = S ? pos() : 0;
     rate = r;
+    if (S) S.rate = r; // each song remembers its speed
     clock.pos = p;
     if (ctx) clock.at = ctx.currentTime;
     if (media) {
@@ -1511,11 +1628,12 @@
     requestAnimationFrame(frame);
   }
   const mm = (t) => Math.floor(t / 60) + ":" + String(Math.floor(t % 60)).padStart(2, "0");
+  let nextHtml = "";
   function paint(force) {
     const p = pos(),
       i = beatAt(p),
       b = S.beats;
-    if (document.activeElement !== $("seek") || playing) $("seek").value = p;
+    if (!dragging) $("seek").value = p;
     $("t0").textContent = mm(p);
     $("t1").textContent = mm(S.dur);
     let sl = -1;
@@ -1535,7 +1653,7 @@
       curSlot = playing ? sl : -1;
     }
     tabPaint(p);
-    if (view === "lyr" && S.lyr) {
+    if (view === "lyr" && S.lyr && (S.lyr.sync || sy)) {
       const l = sung();
       let n = sy ? sy.k - 1 : -1;
       if (!sy) while (n + 1 < l.length && l[n + 1].t <= p + 0.2) n++;
@@ -1584,15 +1702,22 @@
     let began = at;
     while (began > from && eq(shown(S.chords[began - 1]), c)) began--;
     turn = up[0] ? { name: label(up[0][0]), beat: at + up[0][1], began, to: up[0][2] } : null;
-    $("now").textContent = label(c);
+    const early = !c && at <= S.chords.findIndex(Boolean);
+    const late = !c && !early && at > S.chords.findLastIndex(Boolean);
+    $("now").textContent = early ? "Intro" : late ? "End" : label(c);
+    $("now").classList.toggle("word", early || late);
+    $("now").classList.toggle("long", !!c && label(c).length > 3);
     $("nowBox").innerHTML = c ? box(c, 1) : "";
     cards = up.slice(0, 2).map((u) => u[0]);
-    $("next").innerHTML = cards
+    const next = cards
       .map(
         (q, k) =>
           `<button class="card" data-c="${k}" aria-label="Next chord ${label(q)}"><b>${label(q)}</b>${box(q)}</button>`,
       )
       .join("");
+    // Left alone while it is the same, so a tap that lasts across a beat still counts.
+    $("next").style.visibility = next ? "" : "hidden"; // keeps its place, so nothing jumps
+    if (next && (next !== nextHtml || !$("next").firstChild)) $("next").innerHTML = nextHtml = next;
     const el = $("bars").children[barAt(p)],
       old = $("bars").querySelector(".cur");
     if (old !== el) {
@@ -1653,6 +1778,7 @@
     $("sounds").hidden = !shift();
     $("sounds").textContent =
       `It sounds as ${SH[mod(c[0] + shift(), 12)]}${c[1]}${S.tune ? " with your guitar tuned down" : ""}${S.capo ? ` with capo ${S.capo}` : ""}.`;
+    $("shape").hidden = shapes(c).length < 2;
     if (!$("dChord").open) $("dChord").showModal();
     neck(c);
   }
@@ -1668,21 +1794,32 @@
       r(null);
     }
   });
+  // Resolves to null if it didn't work. A write only counts once the browser says it's finished.
   const tx = async (m, f) => {
     const d = await idb;
     if (!d) return null;
     return new Promise((r) => {
       try {
-        const q = f(d.transaction("songs", m).objectStore("songs"));
-        q.onsuccess = () => r(q.result);
-        q.onerror = () => r(null);
+        const t = d.transaction("songs", m),
+          q = f(t.objectStore("songs"));
+        t.oncomplete = () => r(q.result);
+        t.onabort = t.onerror = () => r(null);
       } catch {
         r(null);
       }
     });
   };
   let blobNow = null;
-  const save = () => S.id && tx("readwrite", (s) => s.put({ id: S.id, song: S, blob: blobNow }));
+  let kept = false; // asked the browser not to clear the songs
+  async function save() {
+    if (!S.id) return;
+    const ok = await tx("readwrite", (s) => s.put({ id: S.id, song: S, blob: blobNow }));
+    if (ok === null) toast("Couldn't save. This browser is out of space or blocks storage.");
+    else if (!kept) {
+      kept = true;
+      navigator.storage?.persist?.().catch(() => {});
+    }
+  }
   // Home screen: every saved song, most recently opened first.
   async function lib() {
     const all = (await tx("readonly", (s) => s.getAll())) || [],
@@ -1695,7 +1832,13 @@
       .filter((r) => r.song.title.toLowerCase().includes(q))
       .map((r) => card(r.song, () => openSaved(r.id), r.id));
     if (!q) cards.push(card(example(), demo));
+    if (!cards.length) {
+      const none = document.createElement("p");
+      none.textContent = "No songs match.";
+      cards.push(none);
+    }
     $("lib").replaceChildren(...cards);
+    $("hello").hidden = !!all.length;
   }
   function card(s, open, id) {
     const flat = [1, 3, 5, 8, 10].includes(s.key.major) ? FL : SH,
@@ -1717,7 +1860,15 @@
     go.innerHTML = top[0] ? box(top[0]) : "";
     add("b", s.title);
     add("span", top.map((c) => flat[c[0]] + c[1]).join("  "));
-    add("small", (id ? "" : "Example, ") + bpmOf(s) + " bpm, " + mm(s.dur) + (s.lyr ? ", lyrics" : ""));
+    add(
+      "small",
+      (id ? "" : "Example, ") +
+        bpmOf(s) +
+        " bpm, " +
+        mm(s.dur) +
+        (s.lyr ? ", lyrics" : "") +
+        (s.tab ? ", tab" : ""),
+    );
     go.onclick = open;
     el.append(go);
     if (id) {
@@ -1728,7 +1879,11 @@
       x.onclick = async () => {
         if (x.textContent === "×") {
           x.textContent = "Delete?";
-          setTimeout(() => (x.textContent = "×"), 3000);
+          x.setAttribute("aria-label", "Tap again to delete " + s.title);
+          setTimeout(() => {
+            x.textContent = "×";
+            x.setAttribute("aria-label", "Delete " + s.title);
+          }, 6000);
           return;
         }
         await tx("readwrite", (t) => t.delete(id));
@@ -1742,8 +1897,39 @@
     if (sy) syEnd();
     dropAsk();
     pause();
+    for (const d of document.querySelectorAll("dialog[open]")) d.close();
+    $("toast").hidden = true;
+    if (!document.body.classList.contains("home")) save();
     document.body.classList.add("home");
     lib();
+    if (history.state?.song) {
+      leaving = true;
+      history.back();
+    }
+  }
+  // The browser's Back button closes a window first, then goes back to the songs.
+  let leaving = false; // the step back is our own, not the Back button
+  addEventListener("popstate", () => {
+    if (leaving) {
+      leaving = false;
+      // Something opened in the meantime, so Back still needs a step to go back from.
+      if (document.querySelector("dialog[open]") || !document.body.classList.contains("home")) goIn();
+      return;
+    }
+    if (history.state?.song) return;
+    const open = document.querySelector("dialog[open]"),
+      home = document.body.classList.contains("home");
+    if (open) {
+      open.id === "dBusy" ? $("busyX").onclick() : open.close();
+      if (!home) goIn();
+    } else if (!home) goHome();
+  });
+  // Adds a step to the browser's history, so that Back has something to go back from.
+  function goIn() {
+    if (!ready || history.state?.song) return;
+    try {
+      history.pushState({ song: 1 }, "");
+    } catch {}
   }
   async function openSaved(id) {
     const r = await tx("readonly", (s) => s.get(id));
@@ -1846,7 +2032,10 @@
       if (me !== job) return;
       snap();
       clr();
-      const mine = S.preset === "mine" && r.meter === S.meter && r.sub === sub();
+      // A pattern the player made is kept, in sixteenths if that's how they wrote it.
+      const mine = S.preset === "mine" && r.meter === S.meter;
+      if (mine && S.mineSub === 4 && r.sub === 2)
+        Object.assign(r, { sub: 4, strum: widen(r.strum), level: r.level.flatMap((v) => [v, 0]) });
       withTab(() =>
         Object.assign(S, fromAnalysis(r), { edited: false, tempo, preset: mine ? "mine" : "song" }),
       );
@@ -1889,7 +2078,7 @@
       if (me !== job) return;
       const r = await analyse(y);
       if (me !== job) return;
-      const song = { id: Date.now(), title, part: "ask", ...fromAnalysis(r) };
+      const song = { id: Date.now(), title, part: store.get("part", "ask"), ...fromAnalysis(r) };
       blobNow = blob;
       $("dBusy").close();
       load(song, blob);
@@ -1916,6 +2105,7 @@
   }
   $("busyX").onclick = () => {
     adding = false;
+    later = [];
     job++;
     worker?.terminate();
     worker = null;
@@ -1924,6 +2114,7 @@
   };
   $("dBusy").oncancel = () => {
     adding = false;
+    later = [];
     job++;
     worker?.terminate();
     worker = null;
@@ -1933,59 +2124,101 @@
     $("dAdd").close();
     $("file").click();
   };
+  // Text in the encoding it was saved in: UTF-8, or the older Windows one.
+  async function textOf(f) {
+    const b = new Uint8Array(await f.arrayBuffer());
+    if ((b[0] === 255 && b[1] === 254) || (b[0] === 254 && b[1] === 255))
+      return new TextDecoder(b[0] === 255 ? "utf-16le" : "utf-16be").decode(b);
+    try {
+      return new TextDecoder("utf-8", { fatal: true }).decode(b);
+    } catch {
+      return new TextDecoder("windows-1252").decode(b);
+    }
+  }
+  // A message in the box that otherwise shows progress.
+  function say(title, text) {
+    $("busyT").textContent = title;
+    $("busyP").textContent = text;
+    $("bar").hidden = true;
+    $("busyX").textContent = "Close";
+    if (!$("dBusy").open) $("dBusy").showModal();
+  }
+  // Said once ever, after the first song.
+  function tipOnce() {
+    if (store.get("tip", false)) return;
+    store.set("tip", true);
+    toast("Wrong chord? Hold it down to fix it.");
+  }
+  let later = []; // files dropped while others are being read
   // Takes songs, lyrics files (.lrc or .txt), or both. Lyrics go with the song of the same name.
   async function addFiles(list) {
     const bare = (f) => f.name.replace(/\.[^.]+$/, ""),
-      isText = (f) => /\.(lrc|txt)$/i.test(f.name),
-      texts = list.filter(isText),
-      tab = list.find((f) => TAB_FILE.test(f.name)),
-      songs = list.filter((f) => !isText(f) && !TAB_FILE.test(f.name));
-    if (!songs.length) {
-      if ((!texts.length && !tab) || adding) return;
-      if (document.body.classList.contains("home")) {
-        $("busyT").textContent = "Which song is that for?";
-        $("busyP").textContent = "Open the song first, then add the file. Or pick them together.";
-        $("bar").hidden = true;
-        $("busyX").textContent = "Close";
-        $("dBusy").showModal();
-      } else {
-        if (texts.length && setLyrics(await texts[0].text())) $("dLyr").close();
-        if (tab) await addTab(new Uint8Array(await tab.arrayBuffer()), tab.name);
-      }
+      texts = list.filter((f) => /\.(lrc|txt)$/i.test(f.name)),
+      tabFiles = list.filter((f) => TAB_FILE.test(f.name)),
+      songs = list.filter((f) => !texts.includes(f) && !tabFiles.includes(f)),
+      // The file with the song's name, or the only one there is.
+      partner = (files, f) =>
+        files.find((x) => bare(x).toLowerCase() === bare(f).toLowerCase()) ||
+        (songs.length === 1 && files.length === 1 && files[0]),
+      openTab = async (f) => addTab(new Uint8Array(await f.arrayBuffer()), f.name);
+    if (!list.length) return;
+    if (adding) {
+      later.push(...list);
       return;
     }
-    $("dAdd").close();
+    if (!songs.length) {
+      if (document.body.classList.contains("home"))
+        return say(
+          "Which song is that for?",
+          "Open the song first, then add the file. Or pick them together.",
+        );
+      if (texts.length) {
+        if (setLyrics(await textOf(texts[0]))) $("dLyr").close();
+        else say("No lyrics in that file", "It's empty, or it only has chords.");
+      }
+      if (tabFiles.length) await openTab(tabFiles[0]);
+      return;
+    }
     dropAsk();
+    for (const d of document.querySelectorAll("dialog[open]")) d.close();
     adding = true;
-    const failed = [];
-    for (const f of songs) {
-      const match =
-        texts.find((t) => bare(t).toLowerCase() === bare(f).toLowerCase()) ||
-        (songs.length === 1 && texts.length === 1 && texts[0]);
-      const ok = await take(f, bare(f), false, match && (await match.text()));
-      if (ok === undefined) return; // cancelled
-      if (!ok) failed.push(f.name);
+    goIn();
+    const failed = [],
+      used = new Set();
+    try {
+      for (const f of songs) {
+        const words = partner(texts, f),
+          tab = partner(tabFiles, f),
+          ok = await take(f, bare(f), false, words && (await textOf(words)));
+        if (ok === undefined) return; // cancelled
+        if (!ok) {
+          failed.push(f.name);
+          continue;
+        }
+        if (tab) await openTab(tab);
+        used.add(words).add(tab);
+      }
+    } finally {
+      adding = false;
     }
-    if (songs.length > 1 && failed.length) {
-      $("busyT").textContent =
-        failed.length === 1 ? "One file didn't work" : `${failed.length} files didn't work`;
-      $("busyP").textContent = failed.join(", ") + ". They may be copy-protected or an unusual format.";
-      $("bar").hidden = true;
-      $("busyX").textContent = "Close";
-      if (!$("dBusy").open) $("dBusy").showModal();
+    const spare = [...texts, ...tabFiles].filter((f) => !used.has(f));
+    if (songs.length > 1) {
+      goHome();
+      if (failed.length)
+        say(
+          failed.length === 1 ? "One file didn't work" : `${failed.length} files didn't work`,
+          failed.join(", ") + ". They may be copy-protected or an unusual format.",
+        );
+      else if (spare.length)
+        say(
+          "Some files weren't used",
+          `${spare.map((f) => f.name).join(", ")}. Give them the same name as their song.`,
+        );
+    } else if (!failed.length) {
+      if (S.part === "ask") askPart();
+      else tipOnce();
     }
-    if (tab && songs.length === 1 && !failed.length)
-      await addTab(new Uint8Array(await tab.arrayBuffer()), tab.name);
-    adding = false;
-    if (songs.length > 1) goHome();
-    if (songs.length > 1 && tab && !failed.length) {
-      $("busyT").textContent = "The tab wasn't added";
-      $("busyP").textContent = "Open its song first, then add the tab.";
-      $("bar").hidden = true;
-      $("busyX").textContent = "Close";
-      $("dBusy").showModal();
-    }
-    if (songs.length === 1 && !failed.length) askPart();
+    if (later.length) addFiles(later.splice(0));
   }
   $("file").onchange = (e) => {
     const list = [...e.target.files];
@@ -2039,23 +2272,24 @@
       ? "No microphone found on this device."
       : "The microphone isn't available here. If you just allowed it, try once more. Otherwise check the site's microphone permission, or open a file instead.";
   let rec = null,
-    recKeep = false;
+    recDrop = false;
   $("listen").onclick = () => {
     $("dAdd").close();
     $("rec").textContent = "Start recording";
+    $("lisP").textContent = "Nothing is uploaded. The recording stays in this browser.";
     $("dListen").showModal();
   };
   const lisEnd = () => {
-    recKeep = false;
+    recDrop = true;
     if (rec) rec.stop();
     micOff();
     $("dListen").close();
   };
   $("lisX").onclick = lisEnd;
+  $("dListen").addEventListener("close", lisEnd);
   $("dListen").oncancel = lisEnd;
   $("rec").onclick = async () => {
     if (rec) {
-      recKeep = true;
       rec.stop();
       return;
     }
@@ -2069,12 +2303,10 @@
           const sec = (Date.now() - t0) / 1000;
           $("lisP").textContent =
             "Recording " + mm(sec) + (sec > 4 && m < 0.01 ? ". Very quiet: turn it up or move closer." : "");
-          if (sec > 720 && rec) {
-            recKeep = true;
-            rec.stop();
-          }
+          if (sec > 720 && rec) rec.stop();
         });
       const parts = [];
+      recDrop = false;
       rec = new MediaRecorder(s, { audioBitsPerSecond: 192000 });
       rec.ondataavailable = (e) => parts.push(e.data);
       rec.onstop = () => {
@@ -2083,7 +2315,8 @@
         micOff();
         $("level").firstChild.style.width = 0;
         $("lisP").textContent = "Nothing is uploaded. The recording stays in this browser.";
-        if (recKeep) {
+        // Also kept if the microphone was unplugged partway.
+        if (!recDrop) {
           $("dListen").close();
           take(
             b,
@@ -2171,6 +2404,7 @@
     $("dTune").close();
   };
   $("tuX").onclick = tuOff;
+  $("dTune").addEventListener("close", tuOff);
   $("dTune").oncancel = tuOff;
   $("tuMic").onclick = async () => {
     $("tuMic").disabled = true;
@@ -2267,13 +2501,15 @@
     };
   }
   const T0 = { text: "G | D | Em7 | Cmaj7\nG | D7 | Cmaj7 | C", bpm: 92, rep: 2, name: "Six string home" };
-  let ty = store.get("typed", T0);
+  let ty = store.get("typed", { text: "", bpm: 90, rep: 2, name: "" });
   $("type").onclick = () => {
     $("dAdd").close();
     $("tChords").value = ty.text;
     $("tBpm").value = ty.bpm;
     $("tRep").value = ty.rep;
     $("tName").value = ty.name;
+    $("tChords").placeholder = T0.text;
+    $("tName").placeholder = "My chords";
     $("tErr").textContent = "";
     $("dType").showModal();
   };
@@ -2291,6 +2527,7 @@
     store.set("typed", ty);
     $("dType").close();
     s.id = Date.now();
+    s.part = store.get("part", "rhythm");
     blobNow = null;
     load(s, null);
     save().then?.(lib);
@@ -2308,7 +2545,15 @@
       sus2: "sus2",
       add9: "add9",
     },
-    snap = () => {
+    // Steps with the same tag, such as several taps on the strums, undo together.
+    snap = (tag) => {
+      $("toast").hidden = true; // its Undo would now undo something else
+      if (S.demo) {
+        S.demo = false; // the example becomes a song of its own once it's changed
+        S.id = Date.now();
+      }
+      if (tag && undo.tag === tag && undo.length) return;
+      undo.tag = tag;
       undo.push(
         JSON.stringify({
           beats: S.beats,
@@ -2318,9 +2563,10 @@
           found: S.found,
           sub: sub(),
           level: S.level,
-          simple: S.simple,
           strum: S.strum,
           preset: S.preset,
+          mine: S.mine || null,
+          mineSub: S.mineSub || 0,
           tempo: S.tempo || 0,
         }),
       );
@@ -2328,7 +2574,9 @@
   const here = () => Math.max(0, beatAt(pos()));
   function fixUI() {
     const c = S.chords[here()];
-    $("fixP").textContent = `At ${mm(pos())} it says ${label(shown(c))}. What should it be?`;
+    $("fixP").textContent = c
+      ? `At ${mm(pos())} it says ${label(shown(c))}. What should it be?`
+      : `There's no chord at ${mm(pos())}. What should it be?`;
     $("roots").innerHTML = names()
       .map((n, i) => `<button data-r="${i}" aria-pressed="${i === fx[0]}">${n}</button>`)
       .join("");
@@ -2337,9 +2585,9 @@
       .map((q) => `<button data-q="${q}" aria-pressed="${q === fx[1]}">${QL[q]}</button>`)
       .join("");
     $("fixAll").textContent = `Change every ${label(shown(c))}`;
+    $("fixAll").hidden = !c;
     $("meter").textContent = S.meter === 4 ? "Switch to 3/4" : "Switch to 4/4";
-    $("undo").disabled = !undo.length;
-    $("del").hidden = !S.id;
+    $("undo").hidden = !undo.length;
     $("again").hidden = !blobNow;
   }
   $("wrong").onclick = () => {
@@ -2375,11 +2623,14 @@
       fixUI();
     }
   };
-  const done = () => {
+  const done = (what = "Changed") => {
       S.edited = true;
       redraw();
       fixUI();
       save();
+      $("dFix").close();
+      // Undo can't be reached from under another open window.
+      toast(what, undo.length && what !== "Undone" && !document.querySelector("dialog[open]"));
     },
     put = (all) => {
       snap();
@@ -2388,16 +2639,19 @@
         n = [mod(fx[0] + shift(), 12), fx[1]];
       if (all) S.chords = S.chords.map((c) => (eq(shown(c), old) ? n : c));
       else {
+        // Only as far as this bar, so a missed change inside a long chord can be put in.
+        const [from, to] = bars[barAt(pos())];
         let a = i,
           z = i;
-        while (a > 0 && eq(shown(S.chords[a - 1]), old)) a--;
-        while (z < S.chords.length - 1 && eq(shown(S.chords[z + 1]), old)) z++;
+        while (a > from && eq(shown(S.chords[a - 1]), old)) a--;
+        while (z < to - 1 && eq(shown(S.chords[z + 1]), old)) z++;
         for (let k = a; k <= z; k++) S.chords[k] = n;
       }
       if (!["", "m"].includes(fx[1])) S.simple = false;
       S.key = E.findKey(S.chords);
       done();
     };
+  $("toastU").onclick = () => $("undo").onclick();
   $("fixHere").onclick = () => put(false);
   $("fixAll").onclick = () => put(true);
   const clr = () => {
@@ -2466,13 +2720,18 @@
     delete S.level;
     done();
   };
-  $("undo").onclick = () => {
+  function stepBack() {
     delete S.level;
     delete S.fine;
     withTab(() => Object.assign(S, JSON.parse(undo.pop())));
+    undo.tag = null;
     clr();
     S.key = E.findKey(S.chords);
-    done();
+  }
+  $("undo").onclick = () => {
+    if (!undo.length) return;
+    stepBack();
+    done("Undone");
   };
   let sure = 0;
   $("del").onclick = async () => {
@@ -2486,7 +2745,8 @@
       return;
     }
     await tx("readwrite", (s) => s.delete(S.id));
-    $("dFix").close();
+    $("dMore").close();
+    $("toast").hidden = true;
     blobNow = null;
     demo();
     goHome();
@@ -2502,6 +2762,7 @@
   }
   $("add").onclick = () => {
     pause();
+    goIn();
     $("dAdd").showModal();
   };
   $("more").onclick = () => $("dMore").showModal();
@@ -2524,21 +2785,20 @@
     $("dTempo").showModal();
   };
   $("sixt").onclick = () => {
-    snap();
+    snap("strum");
     const to4 = sub() === 2,
       fit = (p) => (to4 ? widen(p) : p.filter((_, i) => i % 2 === 0));
     // Remember the quick strums so switching back brings them along.
     if (!to4) S.fine = S.found;
     S.found = to4 && S.fine?.length === S.found.length * 2 ? S.fine : fit(S.found);
-    S.strum = fit(S.strum);
     S.sub = to4 ? 4 : 2;
     slots();
     save();
   };
   $("twoB").onclick = () => {
-    snap();
+    snap("strum");
     S.strum = S.strum.length > barLen() ? S.strum.slice(0, barLen()) : [...S.strum, ...S.strum];
-    S.preset = "mine";
+    keepMine();
     slots();
     save();
   };
@@ -2549,7 +2809,7 @@
       .filter(([, i, d]) => i && (more ? !d || d === "X" : d && d !== "X"))
       .sort((a, b) => (more ? b[0] - a[0] : a[0] - b[0]))[0];
     if (!pick) return;
-    snap();
+    snap("strum");
     S.found = S.found.slice();
     S.found[pick[1]] = more ? (pick[1] % 2 ? "U" : "D") : "";
     S.preset = "song";
@@ -2558,7 +2818,19 @@
   };
   $("less").onclick = () => trim(false);
   $("moreS").onclick = () => trim(true);
+  let sureAgain = 0;
   $("again").onclick = async () => {
+    if (S.edited && !sureAgain) {
+      sureAgain = setTimeout(() => {
+        sureAgain = 0;
+        $("again").textContent = "Analyse again";
+      }, 4000);
+      $("again").textContent = "Drops your fixes. Tap again";
+      return;
+    }
+    clearTimeout(sureAgain);
+    sureAgain = 0;
+    $("again").textContent = "Analyse again";
     $("dFix").close();
     if (blobNow) reanalyse();
   };
@@ -2612,6 +2884,11 @@
       document.querySelector("dialog[open]")
     )
       return;
+    const said = store.get("part", null);
+    if (said) {
+      setPart(said); // answered for another song meanwhile
+      return tipOnce();
+    }
     asked = S;
     $("dPart").showModal();
   }
@@ -2622,10 +2899,11 @@
   };
   $("dBusy").addEventListener("close", askPart);
   const setPart = (part) => {
+    store.set("part", part); // only asked once, then the last answer is used for new songs
     if (S.part === part) return;
     if (S.tab && !S.tab.chosen && tabNow?.file === S.tab) {
       S.part = part;
-      S.tab.track = leadOf(tabs.players(tabNow.score))[0];
+      S.tab.track = trackFor(tabs.players(tabNow.score)).index;
       drawTab();
     }
     fresh = true;
@@ -2646,11 +2924,14 @@
     $("dPart").close();
   };
   // Closed without choosing: show strums, and don't ask again.
-  $("dPart").onclose = () => asked === S && S.part === "ask" && setPart("rhythm");
+  $("dPart").onclose = () => {
+    if (asked === S && S.part === "ask") setPart("rhythm");
+    if (asked) tipOnce();
+  };
   $("preset").onclick = (e) => {
     const b = e.target.closest("button");
     if (b) {
-      snap();
+      snap("strum");
       S.preset = b.dataset.k;
       slots();
       save();
@@ -2661,15 +2942,16 @@
     if (!b) return;
     const i = +b.dataset.i,
       o = ["", "D", "U", "X"];
-    snap();
+    snap("strum");
     S.strum = S.strum.slice();
     S.strum[i] = o[(o.indexOf(S.strum[i]) + 1) % 4];
-    S.preset = "mine";
+    keepMine();
     slots();
     $("pads").querySelector(`[data-i="${i}"]`).focus();
     save();
   };
   const tapLoop = (a, z) => {
+    loopSet = loopTap !== null;
     if (loopTap === null) {
       loopTap = [a, z];
       loop = [a, z];
@@ -2691,6 +2973,53 @@
       seek(S.beats[s ? +s.dataset.t : bars[i][0]]);
     }
   };
+  // Holding a chord down, or right-clicking it, opens it for fixing.
+  let press1 = 0;
+  let held = false; // the finger that opened the window is still down
+  addEventListener("pointerup", () => setTimeout(() => (held = false), 80), true);
+  addEventListener("pointercancel", () => (held = false), true);
+  $("dFix").addEventListener(
+    "click",
+    (e) => {
+      if (!held) return;
+      e.stopPropagation();
+      e.preventDefault();
+    },
+    true,
+  );
+  const holdOn = (e) => {
+    const s = e.target.closest("#bars span"),
+      b = e.target.closest("#bars button");
+    if (!b || loop) return;
+    seek(S.beats[s ? +s.dataset.t : bars[+b.dataset.i][0]]);
+    $("fix").onclick();
+  };
+  $("bars").onpointerdown = (e) => {
+    clearTimeout(press1);
+    if (e.button === 0)
+      press1 = setTimeout(() => {
+        held = true;
+        holdOn(e);
+      }, 550);
+  };
+  for (const x of ["pointerup", "pointercancel", "pointerleave", "pointermove"])
+    $("bars").addEventListener(
+      x,
+      (e) => (x !== "pointermove" || Math.hypot(e.movementX, e.movementY) > 4) && clearTimeout(press1),
+    );
+  $("bars").oncontextmenu = (e) => {
+    e.preventDefault();
+    clearTimeout(press1);
+    if (!$("dFix").open) holdOn(e);
+  };
+  $("title").onclick = () => {
+    if (!S.id) return;
+    $("dMore").showModal();
+    $("name").focus();
+    $("name").select();
+  };
+  // Dragging the scroll bar counts as scrolling by hand.
+  $("chart").onpointerdown = (e) => e.target === $("chart") && (hold = Date.now() + 8000);
   const lineBars = (n) => {
     const l = sung(),
       a = barAt((l[n]?.t ?? 0) + 0.05);
@@ -2701,17 +3030,22 @@
     if (!b || sy) return;
     const n = +b.dataset.n;
     hold = 0;
+    if (!S.lyr.sync) return;
     if (loop && n >= 0) tapLoop(...lineBars(n));
     else seek(n < 0 ? 0 : sung()[n].t);
   };
   $("loop").onclick = () => {
+    // Only these views have something to tap.
+    if (!loop && (view === "ov" || (view === "lyr" && !S.lyr?.sync) || (view === "tab" && !S.tab)))
+      view = "ch";
     if (loop) loop = null;
-    else if (view === "lyr" && S.lyr && curLine >= 0) loop = lineBars(curLine);
+    else if (view === "lyr" && curLine >= 0) loop = lineBars(curLine);
     else {
       const i = barAt(pos());
       loop = [i, Math.min(bars.length - 1, i + 3)];
     }
     loopTap = null;
+    loopSet = false;
     redraw();
   };
   $("tabL").onclick = () => {
@@ -2738,7 +3072,10 @@
   };
   for (const v of ["wheel", "touchmove"])
     $("chart").addEventListener(v, () => (hold = Date.now() + 4000), { passive: true });
-  $("lyEdit").onclick = lyOpen;
+  $("lyEdit").onclick = $("lyEdit2").onclick = () => {
+    $("dMore").close();
+    lyOpen();
+  };
   const keep = () => {
     if (S.demo) {
       S.demo = false;
@@ -2748,12 +3085,26 @@
   };
   $("lyGo").onclick = () => {
     if (setLyrics($("lyT").value)) $("dLyr").close();
-    else $("lyT").focus();
+    else if (!$("lyT").value.trim()) S.lyr && !S.demo ? $("lyDel").onclick() : $("dLyr").close();
+    else {
+      $("lyT").setCustomValidity("There are no words in that, only chords.");
+      $("lyT").reportValidity();
+      $("lyT").oninput = () => $("lyT").setCustomValidity("");
+    }
   };
+  // Stops syncing without keeping the taps, because the lyrics are about to change.
+  function syDrop() {
+    if (!sy) return;
+    pause();
+    sy = null;
+    $("sync").hidden = true;
+    $("ctl").hidden = false;
+  }
   // Puts lyrics on the open song. Lines that were already synced keep their times.
   function setLyrics(raw) {
     const n = readLyr(raw);
     if (!n.lines.some((l) => !l.h)) return false;
+    syDrop();
     const old = S.demo ? [] : sung().slice(),
       was = S.lyr?.sync && !S.demo;
     S.lyr = { raw, ...n };
@@ -2788,9 +3139,11 @@
     view = "lyr";
     keep();
     redraw();
+    $("chart").scrollTop = 0;
     return true;
   }
   $("lyDel").onclick = () => {
+    syDrop();
     delete S.lyr;
     $("dLyr").close();
     save();
@@ -2823,6 +3176,7 @@
     if (k) keep();
     redraw();
     seek(0);
+    if (k) toast("Lyrics synced");
   };
   $("back").onclick = goHome;
   $("tune2").onclick = () => $("tune").click();
@@ -2846,7 +3200,8 @@
     if (!guideOn && ctx) hush(ctx.currentTime);
     redraw();
   };
-  $("lySync").onclick = () => {
+  $("lySync").onclick = $("lySync2").onclick = () => {
+    $("dMore").close();
     pause();
     $("dSync").showModal();
   };
@@ -2882,6 +3237,14 @@
   };
   $("syX").onclick = syEnd;
   $("play").onclick = () => (playing ? pause() : start());
+  $("seek").onpointerdown = () => (dragging = true);
+  for (const x of ["pointerup", "pointercancel", "change"])
+    $("seek").addEventListener(x, () => (dragging = false));
+  $("seek").onkeydown = (e) => {
+    if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+    e.preventDefault();
+    seek(pos() + (e.key === "ArrowRight" ? 5 : -5));
+  };
   $("seek").oninput = (e) => {
     hold = 0;
     seek(+e.target.value);
@@ -2896,6 +3259,7 @@
     press("count", countOn);
   };
   $("rate").oninput = (e) => setRate(e.target.value / 100);
+  $("dRate").onclose = save;
   $("vSong").oninput = (e) => {
     if (media) media.volume = e.target.value / 100;
   };
@@ -2906,7 +3270,10 @@
     if (
       document.body.classList.contains("home") ||
       document.querySelector("dialog[open]") ||
-      (/INPUT|TEXTAREA|SELECT/.test(e.target.tagName) && e.target.type !== "range")
+      (/INPUT|TEXTAREA|SELECT/.test(e.target.tagName) && e.target.type !== "range") ||
+      e.altKey ||
+      e.ctrlKey ||
+      e.metaKey
     )
       return;
     // Space plays, except on a button that was reached with the Tab key, where it presses that button.
@@ -2924,9 +3291,30 @@
   });
   new ResizeObserver(() => openC && $("dChord").open && neck(openC)).observe($("neck"));
   face(false);
+  // The example's tab, in alphaTab's own text format: one picked bar for each chord.
+  const PICKED = {
+    G: "3.6 0.4 0.3 0.2 0.3 0.4 0.3 0.2",
+    D: "0.4 2.3 3.2 2.1 3.2 2.3 3.2 2.1",
+    D7: "0.4 2.3 1.2 2.1 1.2 2.3 1.2 2.1",
+    Em7: "0.6 2.4 0.3 3.2 0.3 2.4 0.3 3.2",
+    Cmaj7: "3.5 2.4 0.3 0.2 0.3 2.4 0.3 0.2",
+    C: "3.5 2.4 0.3 1.2 0.3 2.4 0.3 1.2",
+  };
+  function exampleTab() {
+    const played = T0.text.split(/[|\n]/).map((c) => PICKED[c.trim()].replace(/ |$/g, ".8 ").trim());
+    return `\\title "${T0.name}"
+\\tempo ${T0.bpm}
+\\track "Guitar" { instrument 25 }
+\\staff { tabs }
+\\tuning (E4 B3 G3 D3 A2 E2)
+\\ro ${played.slice(0, -1).join(" |\n")} |
+\\rc ${T0.rep} ${played.at(-1)}`;
+  }
   function example() {
     const s = typed(T0.text, T0.bpm, T0.rep, T0.name);
     s.demo = true;
+    s.view = "lyr";
+    s.tab = { name: "example", data: new TextEncoder().encode(exampleTab()), track: 0, at: 0, by: 1, up: 0 };
     s.lyr = {
       sync: true,
       lines: [
@@ -2952,4 +3340,5 @@
   }
   demo();
   goHome();
+  ready = true;
 }

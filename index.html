@@ -3,6 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <title>Strum along</title>
+    <link rel="icon" href="data:," />
     <meta
       name="description"
       content="Finds the chords, beat and strumming in a song and plays along with you."
@@ -20,6 +21,7 @@
         <h1>Your songs</h1>
         <button class="bare" id="tune2">Tuner</button><button class="go" id="add">Add song</button>
       </div>
+      <p id="hello" hidden>Add an MP3 to see its chords and strumming. Then add lyrics or a tab.</p>
       <input type="search" id="find" placeholder="Search" aria-label="Search your songs" hidden />
       <div id="lib"></div>
     </section>
@@ -76,7 +78,7 @@
       <div class="tabs pad" role="tablist">
         <button class="tab" role="tab" id="tabL">Lyrics</button
         ><button class="tab" role="tab" id="tabC">Chords</button
-        ><button class="tab" role="tab" id="tabO">Overview</button
+        ><button class="tab" role="tab" id="tabO">Shapes</button
         ><button class="tab" role="tab" id="tabT">Tab</button><span id="hint"></span>
       </div>
       <p id="tbMsg" class="pad" role="status" hidden></p>
@@ -88,22 +90,23 @@
       </div>
       <div id="chart" class="pad">
         <div id="lyTools" hidden>
-          <button id="lySync">Sync lyrics</button><button id="lyEdit">Edit lyrics</button>
+          <button class="go" id="lySync">Sync lyrics</button><button id="lyEdit">Edit</button>
+          <span>Tap along once and they follow the song.</span>
         </div>
         <div id="tbTools" hidden>
           <select id="tbTrack" aria-label="Instrument"></select>
-          <button id="tbLine">Line up</button
+          <button id="tbLine">Fix timing</button
           ><button id="tbOpts" aria-label="Change or remove this tab">•••</button>
         </div>
         <div id="tabv" hidden>
           <div class="empty" id="tbEmpty">
-            <h2>Follow a tab</h2>
-            <p>Open a Guitar Pro or MusicXML file and it scrolls with the song.</p>
+            <h2>Add a tab</h2>
+            <p>Open a Guitar Pro file and it scrolls with the song.</p>
             <button class="go" id="tbOpen">Open a tab</button>
             <p id="tbSay" role="status"></p>
-            <p>
-              <a id="tbFind" target="_blank" rel="noopener">Find one on Ultimate Guitar</a><br />Pick a result
-              marked Guitar Pro.
+            <p class="find">
+              <a id="tbFind" target="_blank" rel="noopener">Find a tab</a><br />Download one marked Guitar
+              Pro, then open it here.
             </p>
           </div>
           <div id="tbPage">
@@ -155,8 +158,7 @@
     <dialog id="dAdd">
       <h2>Add a song</h2>
       <div class="list">
-        <button id="open">
-          Open a file<small>MP3, WAV or M4A. Add its .lrc lyrics file too, if you have one</small></button
+        <button id="open">Open a file<small>MP3, WAV or M4A</small></button
         ><button id="listen">Listen<small>Play it out loud and I'll hear it</small></button
         ><button id="type">Type the chords<small>No recording needed</small></button>
       </div>
@@ -188,8 +190,10 @@
       <div class="set"><span>3, 2, 1 before playing</span><button id="count"></button></div>
       <div class="set"><span>Left-handed</span><button id="lefty"></button></div>
       <div class="row end">
-        <button id="tune">Tuner</button><button id="fix">Fix a mistake</button
-        ><button class="go" autofocus data-x>Done</button>
+        <button id="tune">Tuner</button><button id="fix">Fix a chord</button
+        ><span id="lyMore" hidden
+          ><button id="lyEdit2">Edit lyrics</button><button id="lySync2">Sync lyrics</button></span
+        ><button id="del">Delete song</button><button class="go" autofocus data-x>Done</button>
       </div>
     </dialog>
     <dialog id="dChord">
@@ -203,34 +207,38 @@
       </div>
     </dialog>
     <dialog id="dPart">
-      <h2>Which guitar are you playing?</h2>
+      <h2>How do you want to play?</h2>
       <div class="list" id="partAsk">
-        <button data-p="rhythm">Rhythm<small>Shows when to strum</small></button
-        ><button data-p="pick">Picking<small>Shows the chord shapes and the beat</small></button>
+        <button data-p="rhythm">Strum the chords<small>Shows when to strum</small></button
+        ><button data-p="pick">Pick the notes<small>Shows the beat. Add a tab for the notes</small></button>
       </div>
     </dialog>
     <dialog id="dTab">
       <h2>Tab</h2>
       <div class="list">
-        <button id="tbFile">Open another tab</button><button id="tbDel">Remove this tab</button>
+        <button id="tbLine2">Fix timing</button><button id="tbFile">Open another tab</button
+        ><button id="tbDel">Remove this tab</button>
       </div>
       <div class="row end"><button class="go" data-x>Done</button></div>
     </dialog>
     <dialog id="dStrum">
       <h2 id="partT">Strumming</h2>
       <div class="row" id="part">
-        <button data-p="rhythm">Rhythm</button><button data-p="pick">Picking</button>
+        <button data-p="rhythm">Strumming</button><button data-p="pick">Picking</button>
       </div>
       <p id="pickBox">Follow the chord shapes and the beat. The app can't hear which strings to pick.</p>
       <div id="strumBox">
-        <p>Tap a beat to change it. × means stop the strings.</p>
-        <div class="set"><span>Sixteenth notes, for fast strumming</span><button id="sixt"></button></div>
-        <div class="set"><span>Two-bar pattern</span><button id="twoB"></button></div>
-        <div id="pads"></div>
-        <div class="set" id="trim">
-          <span>Strums that were heard</span><button id="less">Fewer</button><button id="moreS">More</button>
-        </div>
         <div class="row" id="preset"></div>
+        <p id="padT">Tap a beat to change it. × means stop the strings.</p>
+        <div id="pads"></div>
+        <details>
+          <summary>More</summary>
+          <div class="set" id="trim">
+            <span>Strums the app heard</span><button id="less">Fewer</button><button id="moreS">More</button>
+          </div>
+          <div class="set"><span>Sixteenth notes, for fast strumming</span><button id="sixt"></button></div>
+          <div class="set"><span>Pattern lasts two bars</span><button id="twoB"></button></div>
+        </details>
       </div>
       <div class="row end"><button class="go" data-x>Done</button></div>
     </dialog>
@@ -260,10 +268,7 @@
     </dialog>
     <dialog id="dLyr">
       <h2>Lyrics</h2>
-      <p>
-        Paste the words, one line each. Lyrics with times like [00:12.50] line up by themselves, and so do
-        .lrc files.
-      </p>
+      <p>Paste the words, one line each.</p>
       <textarea id="lyT" aria-label="Lyrics"></textarea>
       <div class="row end">
         <button id="lyFile" style="margin-inline-end: auto">Use a file</button
@@ -329,26 +334,24 @@
       </div>
     </dialog>
     <dialog id="dFix">
-      <h2>Fix a mistake</h2>
+      <h2>Fix a chord</h2>
       <p id="fixP"></p>
       <div class="row" id="roots"></div>
-      <p></p>
-      <div class="row" id="quals"></div>
-      <p></p>
+      <div class="row gapped" id="quals"></div>
       <div class="row">
-        <button class="go" id="fixHere">Change just here</button
-        ><button class="go" id="fixAll">Change everywhere</button>
+        <button class="go" id="fixHere">Change this bar</button
+        ><button class="go" id="fixAll">Everywhere</button>
       </div>
-      <h3>Timing</h3>
-      <div class="row">
-        <button id="shift">Move bar line 1 beat</button><button id="tempo">Tempo</button
-        ><button id="meter"></button>
-      </div>
-      <div class="row end">
-        <button id="del">Delete song</button><button id="again">Analyse again</button
-        ><button id="undo">Undo</button><button class="go" id="fixX">Done</button>
-      </div>
+      <details>
+        <summary>Timing and more</summary>
+        <div class="row">
+          <button id="shift">Move bar line 1 beat</button><button id="tempo">Tempo</button
+          ><button id="meter"></button><button id="again">Analyse again</button>
+        </div>
+      </details>
+      <div class="row end"><button id="undo">Undo last change</button><button id="fixX">Close</button></div>
     </dialog>
+    <div id="toast" role="status" popover="manual" hidden><span></span><button id="toastU">Undo</button></div>
     <script src="engine.js"></script>
     <script src="tags.js"></script>
     <script src="tab.js"></script>

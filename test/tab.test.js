@@ -39,7 +39,7 @@ function heard({ bpm = 120, start = 0.5, extra = 6, up = 0 } = {}) {
 
 test("lists the instruments that have strings", () => {
   assert.deepEqual(
-    tabs.players(score()).map(([, name]) => name),
+    tabs.players(score()).map((t) => t.name),
     ["Rhythm"],
   );
 });
@@ -51,7 +51,7 @@ test("writes out repeats in the order they are played", () => {
     order.map((o) => o.bar),
     [0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 4, 5],
   );
-  const beats = tabs.beats(s, tabs.players(s)[0][0]);
+  const beats = tabs.beats(s, tabs.players(s)[0].index);
   assert.equal(beats.length, 53);
   assert.equal(beats[17].at, 17);
   assert.deepEqual(

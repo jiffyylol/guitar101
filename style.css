@@ -1081,9 +1081,6 @@ body.home > footer {
   border: 1.5px solid var(--red);
   opacity: 0.6;
 }
-#tbEmpty a {
-  color: var(--red);
-}
 #tbSay:empty {
   display: none;
 }
@@ -1108,5 +1105,313 @@ body.home > footer {
   }
   #tbTools {
     margin-bottom: 4px;
+  }
+}
+
+.empty .find {
+  margin-top: 18px;
+}
+.empty a {
+  color: var(--red);
+}
+#hello {
+  margin: 0 0 16px;
+  color: var(--dim);
+  font-size: 17px;
+}
+
+/* Loop and other instructions get a line of their own. */
+.tabs {
+  flex-wrap: wrap;
+}
+#hint:not(.minor) {
+  flex: 1 0 100%;
+  text-align: start;
+  padding-block: 4px;
+}
+#hint:empty {
+  display: none;
+}
+#now.word {
+  font-size: clamp(34px, 5vw, 48px);
+  color: var(--dim);
+}
+#lyTools {
+  align-items: center;
+  flex-wrap: wrap;
+}
+#lyTools span {
+  color: var(--dim);
+}
+#lyMore {
+  display: contents;
+}
+#title {
+  cursor: pointer;
+}
+.gapped {
+  margin-block: 14px;
+}
+details {
+  margin-top: 14px;
+}
+summary {
+  color: var(--dim);
+  cursor: pointer;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+}
+summary::before {
+  content: "+";
+  margin-inline-end: 8px;
+  font-size: 20px;
+}
+details[open] summary::before {
+  content: "−";
+}
+#bars button {
+  touch-action: manipulation;
+  -webkit-touch-callout: none;
+  user-select: none;
+}
+#toast {
+  position: fixed;
+  inset-inline: 16px;
+  bottom: 150px;
+  margin: auto;
+  width: fit-content;
+  max-width: 480px;
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  padding: 10px 18px;
+  border-radius: 24px;
+  background: var(--ink);
+  color: var(--bg);
+  z-index: 5;
+}
+#toast button {
+  height: 32px;
+  min-height: 0;
+  padding: 0;
+  background: none;
+  color: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+}
+.home #toast {
+  bottom: 24px;
+}
+/* A phone held sideways: one short row on top, one at the bottom, the rest for the song. */
+@media (max-height: 520px) {
+  header {
+    padding-block: 4px 0;
+  }
+  .top {
+    min-height: 0;
+    padding-block: 0 4px;
+    row-gap: 0;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+  #now {
+    font-size: 40px;
+  }
+  .card svg,
+  .next svg {
+    width: 40px;
+    height: 46px;
+  }
+  .next b {
+    font-size: 18px;
+  }
+  .mid {
+    grid-row: auto;
+    gap: 2px;
+  }
+  #turn p {
+    height: 22px;
+    margin: 0;
+  }
+  #slots,
+  #slots span {
+    height: 24px;
+  }
+  .tabs {
+    padding-block: 2px 0;
+  }
+  .tabs button {
+    height: 36px;
+    min-height: 0;
+  }
+  footer {
+    padding-block: 0 4px;
+  }
+  #ctl {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+    gap: 16px;
+    align-items: center;
+  }
+  .tr {
+    width: 100%;
+  }
+  .tr button {
+    height: 44px;
+  }
+  .tr #play {
+    width: 46px;
+    height: 46px;
+  }
+  #toast {
+    bottom: 64px;
+  }
+}
+
+@media (max-height: 520px) {
+  .mid #turn p {
+    height: 26px;
+    font-size: 17px;
+  }
+  .mid #turn p b {
+    font-size: 20px;
+  }
+}
+#padT {
+  margin-top: 14px;
+}
+
+@media (max-height: 520px) {
+  .mid #turn #turnN {
+    font-size: 21px !important;
+  }
+}
+.line {
+  text-wrap: balance;
+}
+
+#toast {
+  border: 0;
+  inset-block-start: auto;
+}
+/* Chosen answers in the accent colour, so they don't look like the buttons that act. */
+#roots button[aria-pressed="true"],
+#quals button[aria-pressed="true"] {
+  background: var(--red);
+  color: var(--onred);
+}
+#hello {
+  max-width: 1080px;
+  margin-inline: auto;
+}
+.song .bare {
+  min-width: 76px;
+}
+/* Sides of equal width keep the strums still while chord names change. */
+@media (min-width: 641px) {
+  .top {
+    grid-template-columns: minmax(190px, 1fr) minmax(0, 360px) minmax(190px, 1fr);
+    column-gap: 24px;
+  }
+  .top .next {
+    justify-content: flex-end;
+  }
+}
+#nowCard {
+  min-height: 120px;
+}
+@media (max-width: 640px) {
+  #nowCard {
+    min-height: 100px;
+  }
+}
+@media (max-width: 640px) and (max-height: 720px) {
+  #nowCard {
+    min-height: 70px;
+  }
+}
+@media (max-height: 520px) {
+  header .ti {
+    display: flex;
+    gap: 14px;
+    align-items: baseline;
+  }
+  header button {
+    height: 36px;
+    min-height: 0;
+  }
+  .top {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) minmax(0, 0.6fr);
+    column-gap: 16px;
+  }
+  .mid {
+    grid-row: 1;
+    grid-column: 2;
+  }
+  .mid #slots {
+    grid-area: auto;
+  }
+  .top .next {
+    grid-column: 3;
+    justify-content: flex-end;
+  }
+  #nowCard {
+    min-height: 72px;
+  }
+  #nowCard svg {
+    width: 64px;
+    height: 72px;
+  }
+  .next .card + .card {
+    display: none;
+  }
+  .syncing .top,
+  .syncing .tabs {
+    display: none;
+  }
+}
+
+@media (min-width: 641px) and (min-height: 521px) {
+  #now {
+    font-size: clamp(52px, 7.5vw, 92px);
+  }
+  #now.long {
+    font-size: clamp(38px, 5.2vw, 64px);
+  }
+}
+@media (min-width: 1100px) {
+  .top:has(.fine) {
+    grid-template-columns: minmax(190px, 1fr) minmax(0, 440px) minmax(190px, 1fr);
+  }
+}
+@media (max-width: 640px) {
+  #now.long {
+    font-size: 40px;
+  }
+}
+@media (max-height: 520px) {
+  #now.long {
+    font-size: 30px;
+  }
+}
+@media (min-width: 641px) and (max-width: 1099px) and (min-height: 521px) {
+  .top {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 0.9fr) minmax(0, 1fr);
+    column-gap: 18px;
+  }
+  #nowCard {
+    gap: 8px;
+  }
+  #nowCard svg {
+    width: 88px;
+    height: 100px;
+  }
+  #now.long {
+    font-size: 30px;
+  }
+}
+@media (min-width: 641px) and (max-width: 760px) and (min-height: 521px) {
+  .next .card + .card {
+    display: none;
   }
 }
