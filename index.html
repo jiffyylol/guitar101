@@ -171,16 +171,29 @@
         ><button class="go" data-x style="margin-inline-start: auto">Done</button>
       </div>
     </dialog>
-    <dialog id="dStrum">
-      <h2>Strumming</h2>
-      <p>Tap a beat to change it.</p>
-      <div class="set"><span>Sixteenth notes, for fast strumming</span><button id="sixt"></button></div>
-      <div class="set"><span>Two-bar pattern</span><button id="twoB"></button></div>
-      <div id="pads"></div>
-      <div class="set" id="trim">
-        <span>Strums that were heard</span><button id="less">Fewer</button><button id="moreS">More</button>
+    <dialog id="dPart">
+      <h2>Which guitar are you playing?</h2>
+      <div class="list" id="partAsk">
+        <button data-p="rhythm">Rhythm<small>Shows when to strum</small></button
+        ><button data-p="pick">Picking<small>Shows the chord shapes and the beat</small></button>
       </div>
-      <div class="row" id="preset"></div>
+    </dialog>
+    <dialog id="dStrum">
+      <h2 id="partT">Strumming</h2>
+      <div class="row" id="part">
+        <button data-p="rhythm">Rhythm</button><button data-p="pick">Picking</button>
+      </div>
+      <p id="pickBox">Follow the chord shapes and the beat. The app can't hear which strings to pick.</p>
+      <div id="strumBox">
+        <p>Tap a beat to change it.</p>
+        <div class="set"><span>Sixteenth notes, for fast strumming</span><button id="sixt"></button></div>
+        <div class="set"><span>Two-bar pattern</span><button id="twoB"></button></div>
+        <div id="pads"></div>
+        <div class="set" id="trim">
+          <span>Strums that were heard</span><button id="less">Fewer</button><button id="moreS">More</button>
+        </div>
+        <div class="row" id="preset"></div>
+      </div>
       <div class="row end"><button class="go" data-x>Done</button></div>
     </dialog>
     <dialog id="dCapo">

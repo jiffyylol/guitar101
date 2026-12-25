@@ -941,6 +941,16 @@ body.home > footer {
 #bars .tight {
   font-size: 0.62em;
 }
+/* Picking: the beat instead of strums. */
+#slots.counts span {
+  font: 600 22px/1 var(--big);
+}
+#slots.counts .on {
+  transform: scale(1.35);
+}
+#part {
+  margin-bottom: 14px;
+}
 /* Two bars: one row each, with the one not being played faded. */
 #slots.two {
   flex-direction: column;

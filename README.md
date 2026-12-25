@@ -7,6 +7,7 @@ A web app that finds the chords in a song and plays along with you on guitar. I 
 ## What it does
 
 - Finds the chords, beat, key and a suggested strumming pattern from an audio file
+- Asks if you're playing rhythm or picking. Rhythm shows strums, picking shows the chord shapes and the beat
 - Can also listen to a song through the microphone, or play chords you type in
 - Counts down to every chord change
 - Scrolls pasted lyrics with each chord above the words
@@ -69,7 +70,7 @@ node test/score_real.js PATH  # scores real recordings, see the file for the dow
 ## Known problems
 
 - Strumming works best on songs that are mostly guitar. Drums hide the guitar, so expect mistakes with a full band.
-- With two guitars it can't tell the lead from the rhythm. It mixes them together and may miss quick strums.
+- With two guitars it can't tell the lead from the rhythm. It mixes them together, may miss quick strums, and doesn't show which strings to pick.
 - When a player stops the strings, it can hear that as a strum.
 - One strumming pattern is used for the whole song, even if the verse and chorus differ.
 - Some songs are heard at half or double speed. Tap the bpm to fix it.

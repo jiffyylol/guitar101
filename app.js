@@ -317,6 +317,8 @@
     // A pattern lasts one bar, or two when the player alternates between them.
     barLen = () => S.meter * sub(),
     fits = (p) => !!p && (p.length === barLen() || p.length === barLen() * 2),
+    // "rhythm" shows strums, "pick" shows the beat, "ask" is a new song that hasn't been opened yet.
+    picking = () => S.part === "pick",
     slotOf = (beat, part) => mod((beat - S.phase) * sub() + part, S.strum.length),
     tuned = ["", "tuned down a half step", "tuned down a whole step"],
     bpmOf = (s) => Math.round((60 * (s.beats.length - 1)) / (s.beats[s.beats.length - 1] - s.beats[0]));
@@ -762,11 +764,24 @@
           .slice(h * n, (h + 1) * n)
           .map((d, i) => f(d, h * n + i))
           .join("");
-    $("slots").innerHTML = halves
-      .map((h) => `<div>${each(h, (d) => `<span>${d ? arrow(d) : "<i></i>"}</span>`)}</div>`)
-      .join("");
+    const counts = Array.from({ length: S.meter }, (_, i) => `<span>${i + 1}</span>`).join("");
+    $("slots").innerHTML = picking()
+      ? `<div>${counts}</div>`
+      : halves
+          .map((h) => `<div>${each(h, (d) => `<span>${d ? arrow(d) : "<i></i>"}</span>`)}</div>`)
+          .join("");
     $("slots").classList.toggle("fine", u === 4);
-    $("slots").classList.toggle("two", two);
+    $("slots").classList.toggle("two", two && !picking());
+    $("slots").classList.toggle("counts", picking());
+    $("slots").setAttribute(
+      "aria-label",
+      picking() ? "Beat, tap to change what you play" : "Strumming pattern, tap to change",
+    );
+    $("partT").textContent = picking() ? "Picking" : "Strumming";
+    $("strumBox").hidden = picking();
+    $("pickBox").hidden = !picking();
+    for (const b of $("part").children)
+      b.setAttribute("aria-pressed", (b.dataset.p === "pick") === picking());
     $("pads").style.gridTemplateColumns = `repeat(${S.meter * 2}, minmax(0, 1fr))`;
     $("pads").innerHTML = halves
       .map(
@@ -898,7 +913,7 @@
   function pluck(mi) {
     if (bufs[mi]) return bufs[mi];
     const sr = ctx.sampleRate,
-      n = (sr * 2) | 0,
+      n = (sr * 5) | 0,
       b = ctx.createBuffer(1, n, sr),
       d = b.getChannelData(0),
       p = sr / (440 * 2 ** ((mi - 69) / 12)),
@@ -930,7 +945,10 @@
     const s = ctx.createBufferSource(),
       g = ctx.createGain();
     s.buffer = pluck(mi);
-    g.gain.value = v;
+    const fade = Math.min(0.04, len / 2);
+    g.gain.setValueAtTime(v, t);
+    g.gain.setValueAtTime(v, t + len - fade);
+    g.gain.linearRampToValueAtTime(0, t + len);
     s.connect(g).connect(ctx.destination);
     s.start(t);
     s.stop(t + len);
@@ -940,11 +958,12 @@
   function hush(t) {
     for (const [g] of live)
       try {
+        g.gain.cancelScheduledValues(t);
         g.gain.setTargetAtTime(0, t, 0.012);
       } catch {}
     live = [];
   }
-  function strum(c, dir, t, vol) {
+  function strum(c, dir, t, vol, len = 1.8) {
     if (!c) return hush(t);
     const v = voice(c);
     hush(t);
@@ -955,7 +974,7 @@
         mi,
         t + i * 0.011,
         vol * (dir === "U" ? 0.32 : 0.42) * (dir === "X" ? 0.7 : 1),
-        dir === "X" ? 0.05 : 1.8,
+        dir === "X" ? 0.05 : len,
       ),
     );
   }
@@ -991,7 +1010,9 @@
     }
     return lo;
   };
+  let fresh = true; // just started or moved, so a picked chord should sound without waiting for the bar line
   function resync() {
+    fresh = true;
     const p = pos();
     nextSlot = Math.max(0, beatAt(p) * sub());
     while (slotT(nextSlot) < p - 0.02) nextSlot++;
@@ -1020,7 +1041,15 @@
         i = Math.floor(k / u),
         sl = slotOf(i, k % u);
       if (clickOn && k % u === 0) tick(t, sl % barLen() === 0);
-      if (vol > 0 && S.strum[sl]) strum(shown(S.chords[i]), S.strum[sl], t, vol);
+      // Someone picking gets each chord once, on the bar line or where it changes, and it rings.
+      if (picking()) {
+        if (k % u) continue;
+        const c = shown(S.chords[i]);
+        if (vol > 0 && (fresh || sl % barLen() === 0 || !eq(c, shown(S.chords[i - 1])))) {
+          strum(c, "D", t, vol, Math.min(4.8, (slotT(k + barLen()) - slotT(k)) / rate));
+          fresh = false;
+        }
+      } else if (vol > 0 && S.strum[sl]) strum(shown(S.chords[i]), S.strum[sl], t, vol);
     }
   }
   const ICON = {
@@ -1104,6 +1133,7 @@
       hush(ctx.currentTime);
     }
     if (media) media.currentTime = t;
+    fresh = true;
     nextSlot = Math.max(0, beatAt(t) * sub());
     while (slotT(nextSlot) < t - 0.02) nextSlot++;
     paint();
@@ -1139,7 +1169,7 @@
       const u = sub();
       let part = u - 1;
       while (part && p < slotT(i * u + part) - 0.01) part--;
-      sl = slotOf(i, part);
+      sl = picking() ? mod(i - S.phase, S.meter) : slotOf(i, part);
     }
     if (sl !== curSlot) {
       const el = $("slots"),
@@ -1355,6 +1385,7 @@
   }
   function goHome() {
     if (sy) syEnd();
+    dropAsk();
     pause();
     document.body.classList.add("home");
     lib();
@@ -1368,6 +1399,7 @@
     save();
     // Songs from an older version of the engine get its improvements, unless they were corrected by hand.
     if (r.blob && !S.edited && (S.version || 1) < E.VERSION) await reanalyse();
+    askPart();
     return true;
   }
 
@@ -1497,7 +1529,7 @@
       if (me !== job) return;
       const r = await analyse(y);
       if (me !== job) return;
-      const song = { id: Date.now(), title, ...fromAnalysis(r) };
+      const song = { id: Date.now(), title, part: "ask", ...fromAnalysis(r) };
       blobNow = blob;
       $("dBusy").close();
       load(song, blob);
@@ -1523,12 +1555,14 @@
     }
   }
   $("busyX").onclick = () => {
+    adding = false;
     job++;
     worker?.terminate();
     worker = null;
     $("dBusy").close();
   };
   $("dBusy").oncancel = () => {
+    adding = false;
     job++;
     worker?.terminate();
     worker = null;
@@ -1555,6 +1589,9 @@
       } else if (setLyrics(await texts[0].text())) $("dLyr").close();
       return;
     }
+    $("dAdd").close();
+    dropAsk();
+    adding = true;
     const failed = [];
     for (const f of songs) {
       const match =
@@ -1572,7 +1609,9 @@
       $("busyX").textContent = "Close";
       if (!$("dBusy").open) $("dBusy").showModal();
     }
+    adding = false;
     if (songs.length > 1) goHome();
+    else if (!failed.length) askPart();
   }
   $("file").onchange = (e) => {
     const list = [...e.target.files];
@@ -1682,7 +1721,7 @@
                 minute: "2-digit",
               }),
             true,
-          );
+          ).then((ok) => ok && askPart());
         }
       };
       rec.start();
@@ -2078,7 +2117,10 @@
 
   /* ---------- controls ---------- */
   for (const d of document.querySelectorAll("dialog")) {
-    const x = d.querySelector("[data-x]");
+    // Tells screen readers what each window is about.
+    const h = d.querySelector("h2");
+    h.id ||= d.id + "T";
+    d.setAttribute("aria-labelledby", h.id);
     for (const b of d.querySelectorAll("[data-x]")) b.onclick = () => d.close();
   }
   $("add").onclick = () => {
@@ -2182,6 +2224,47 @@
     redraw();
   };
   $("slots").onclick = () => $("dStrum").showModal();
+  // Two guitars can't be told apart in a recording, so ask which one the player wants to follow.
+  let asked = null,
+    adding = false; // files are being read, so wait
+  function askPart() {
+    if (
+      adding ||
+      S.part !== "ask" ||
+      document.body.classList.contains("home") ||
+      document.querySelector("dialog[open]")
+    )
+      return;
+    asked = S;
+    $("dPart").showModal();
+  }
+  // Takes the question away without counting it as an answer. It comes back when the song is next opened.
+  const dropAsk = () => {
+    asked = null;
+    $("dPart").close();
+  };
+  $("dBusy").addEventListener("close", askPart);
+  const setPart = (part) => {
+    if (S.part === part) return;
+    fresh = true;
+    S.part = part;
+    if (ctx) hush(ctx.currentTime);
+    slots();
+    paint();
+    save();
+  };
+  $("part").onclick = (e) => {
+    const b = e.target.closest("button");
+    if (b) setPart(b.dataset.p);
+  };
+  $("partAsk").onclick = (e) => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    setPart(b.dataset.p);
+    $("dPart").close();
+  };
+  // Closed without choosing: show strums, and don't ask again.
+  $("dPart").onclose = () => asked === S && S.part === "ask" && setPart("rhythm");
   $("preset").onclick = (e) => {
     const b = e.target.closest("button");
     if (b) {
@@ -2370,6 +2453,7 @@
   };
   $("guide").onclick = () => {
     guideOn = !guideOn;
+    fresh = true;
     if (media) store.set("guide", guideOn);
     if (!guideOn && ctx) hush(ctx.currentTime);
     redraw();
