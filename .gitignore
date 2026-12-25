@@ -11,3 +11,12 @@ test/songs/
 *.flac
 *.ogg
 *.lrc
+
+# Tabs people download belong to their makers
+*.gp
+*.gp3
+*.gp4
+*.gp5
+*.gpx
+*.mxl
+*.musicxml

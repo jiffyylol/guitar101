@@ -9,6 +9,7 @@ A web app that finds the chords in a song and plays along with you on guitar. I 
 - Finds the chords, beat, key and a suggested strumming pattern from an audio file
 - Asks if you're playing rhythm or picking. Rhythm shows strums, picking shows the chord shapes and the beat
 - Can also listen to a song through the microphone, or play chords you type in
+- Opens Guitar Pro and MusicXML tabs, lines them up with the recording and follows along
 - Counts down to every chord change
 - Scrolls pasted lyrics with each chord above the words
 - Picks up lyrics stored inside MP3, M4A and FLAC files, or from a `.lrc` file picked with the song
@@ -72,7 +73,8 @@ node test/score_real.js PATH  # scores real recordings, see the file for the dow
 - Strumming works best on songs that are mostly guitar. Drums hide the guitar, so expect mistakes with a full band.
 - With two guitars it can't tell the lead from the rhythm. It mixes them together, may miss quick strums, and doesn't show which strings to pick.
 - It can mark where the strings are stopped (×), but only where the guitar is clear.
-- It doesn't write tabs. In tests on made-up full-band songs, the open-source Basic Pitch model scored about 70% on the lead guitar's notes, which isn't good enough to learn from.
+- It can follow a tab but not write one. In tests on made-up full-band songs, the open-source Basic Pitch model scored about 70% on the lead guitar's notes, which isn't good enough to learn from.
+- A tab for a different version of the song won't line up. In tests, 41 of 46 lined up by themselves. The Line up button fixes the rest by hand.
 - One strumming pattern is used for the whole song, even if the verse and chorus differ.
 - Some songs are heard at half or double speed. Tap the bpm to fix it.
 - Not every file has lyrics in it, and plain lyrics have to be synced by tapping along once.
@@ -86,6 +88,8 @@ node test/score_real.js PATH  # scores real recordings, see the file for the dow
 | `engine.js`               | Song analysis                                       |
 | `app.js`                  | Interface, playback, lyrics, recording, saved songs |
 | `tags.js`                 | Reads the title and lyrics inside a song file       |
+| `tab.js`                  | Reads tab files and lines them up with the song     |
+| `vendor/`                 | alphaTab and its music font                         |
 | `index.html`, `style.css` | Page and styles                                     |
 | `test/`                   | Quick test, test song generator and scoring         |
 
@@ -95,4 +99,4 @@ The first version was written with Claude, from my idea and design feedback. The
 
 ## License
 
-MIT
+MIT, except `vendor/`: [alphaTab](https://alphatab.net) draws the tabs and is under the MPL 2.0. The Bravura font is under the SIL Open Font License. alphaTab's credit in the score has to stay visible.

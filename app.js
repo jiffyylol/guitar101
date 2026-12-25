@@ -360,7 +360,7 @@
       S.v = 2;
       S.simple = false;
     }
-    view = S.lyr ? "lyr" : "ch";
+    view = S.tab ? "tab" : S.lyr ? "lyr" : "ch";
     sy = null;
     $("sync").hidden = true;
     $("ctl").hidden = false;
@@ -368,6 +368,8 @@
     undo = [];
     loop = null;
     loopTap = null;
+    lining = false;
+    tabSay("");
     if (media) {
       URL.revokeObjectURL(media.src);
       media = null;
@@ -448,6 +450,9 @@
     $("lyr").hidden = !L;
     $("bars").hidden = view !== "ch";
     $("ov").hidden = view !== "ov";
+    $("tabT").setAttribute("aria-selected", view === "tab");
+    $("tabv").hidden = view !== "tab";
+    document.body.classList.toggle("tabbing", view === "tab" && !!S.tab);
     $("lyTools").hidden = !(L && S.lyr) || !!sy || !!loop;
     $("hint").classList.toggle("minor", !loop);
     $("hint").textContent = loop
@@ -478,6 +483,7 @@
       .join("");
     drawLyr();
     drawOverview();
+    drawTab();
     slots();
     bestCapo();
     curBeat = -2;
@@ -741,6 +747,337 @@
       ? "This is a good spot for this song."
       : "Same song, easier shapes.";
   }
+
+  /* ---------- tabs ---------- */
+  let tabs = tabReader(null), // only able to do sums until alphaTab has loaded
+    tabLib = null,
+    tabFont = "",
+    tabNow = null, // the tab being shown: its file, bars, beats and notes
+    tabApi = null,
+    tabSpots = [], // where each beat is on the page
+    tabAt = -1,
+    tabNote = 0,
+    lining = false;
+  const TAB_FILE = /\.(gp|gp3|gp4|gp5|gpx|xml|musicxml|mxl|capx)$/i;
+  // alphaTab is large, so it only loads when a tab is opened.
+  const loadTabs = () =>
+    (tabLib ??= new Promise((ok, no) => {
+      const s = document.createElement("script");
+      s.src = "vendor/alphaTab.min.js";
+      s.onload = async () => {
+        // Built into the page as data, the music font works even where font files are blocked.
+        const file = new URL("vendor/Bravura.woff2", document.baseURI).href;
+        tabFont = await fetch(file)
+          .then((r) => (r.ok ? r.blob() : Promise.reject()))
+          .then(
+            (b) =>
+              new Promise((done) => {
+                const f = new FileReader();
+                f.onload = () => done(f.result.replace(/^data:[^;,]*/, "data:font/woff2"));
+                f.readAsDataURL(b);
+              }),
+          )
+          .catch(() => file);
+        ok((tabs = tabReader(window.alphaTab)));
+      };
+      s.onerror = () => {
+        tabLib = null;
+        no(new Error("lib"));
+      };
+      document.head.append(s);
+    }));
+  const tabOn = () => view === "tab" && !!tabNow && tabNow.file === S.tab,
+    // A moment in the tab, in quarter notes, as seconds in the song and back.
+    tabTime = (q) => tabs.secondsAt(S.beats, S.tab.at + q * S.tab.by),
+    tabPlace = (t) => (tabs.beatAtSeconds(S.beats, t) - S.tab.at) / S.tab.by;
+  const tabSay = (text) => {
+      $("tbSay").textContent = S.tab ? "" : text;
+      $("tbMsg").textContent = S.tab ? text : "";
+      $("tbMsg").hidden = !S.tab || !text || view !== "tab";
+    },
+    leadOf = (list) => (S.part === "pick" && list.find(([, n]) => /lead|solo/i.test(n))) || list[0];
+  // Changes the beats and leaves the tab at the same moment in the song.
+  function withTab(change) {
+    const from = S.tab && tabs.secondsAt(S.beats, S.tab.at),
+      was = bpmOf(S);
+    change();
+    if (!S.tab) return;
+    const by = (S.tab.by * bpmOf(S)) / was;
+    S.tab.by = [0.5, 2 / 3, 0.75, 1, 4 / 3, 1.5, 2].find((s) => Math.abs(by / s - 1) < 0.05) ?? by;
+    S.tab.at = tabs.beatAtSeconds(S.beats, from);
+  }
+
+  async function addTab(bytes, name) {
+    const song = S;
+    pause();
+    view = "tab";
+    redraw();
+    tabSay("Reading the tab");
+    let score;
+    try {
+      await loadTabs();
+      score = tabs.read(bytes);
+    } catch (e) {
+      tabSay(
+        e.message === "lib"
+          ? "The tab reader didn't load. Check your connection."
+          : "That file couldn't be read.",
+      );
+      return false;
+    }
+    if (song !== S) return false;
+    const list = tabs.players(score);
+    if (!list.length) {
+      tabSay("There's no guitar part in that file.");
+      return false;
+    }
+    let fit = tabs.lineUp(score, S);
+    // The tab knows the real tempo. If the app misheard the song, listen again at that speed.
+    if (![0.5, 1, 2].includes(fit.by) && blobNow && !S.edited) {
+      const was = fit;
+      if (await reanalyse(score.tempo)) {
+        if (song !== S) return false;
+        fit = tabs.lineUp(score, S);
+        // Only believe the tab about the tempo if everything then falls into place.
+        if (fit.fit < Math.max(0.7, was.fit + 0.03)) {
+          $("undo").onclick();
+          S.edited = false;
+          fit = was;
+        }
+      }
+      if (song !== S) return false;
+    }
+    S.tab = { name, data: bytes, track: leadOf(list)[0], at: fit.at, by: fit.by, up: fit.up };
+    lining = false;
+    redraw();
+    keep();
+    // A poor match usually means a different version of the song.
+    tabSay(fit.fit < 0.75 ? "This tab may not match. Try Line up." : "");
+    return true;
+  }
+
+  async function drawTab() {
+    const on = view === "tab",
+      file = S.tab;
+    $("tbTools").hidden = !on || !file || lining;
+    $("tbMove").hidden = !on || !file || !lining;
+    $("tbEmpty").hidden = !!file;
+    $("tbPage").hidden = !file;
+    if (!on || !file) $("tbMsg").hidden = true;
+    $("tbFind").href =
+      "https://www.ultimate-guitar.com/search.php?search_type=title&value=" + encodeURIComponent(S.title);
+    if (!on || !file) return;
+    try {
+      await loadTabs();
+      if (S.tab !== file || view !== "tab") return;
+      if (tabNow?.file !== file || tabNow.track !== file.track) {
+        const score = tabNow?.file === file ? tabNow.score : tabs.read(file.data),
+          order = tabs.playOrder(score),
+          beats = tabs.beats(score, file.track, order);
+        tabNow = {
+          file,
+          score,
+          track: file.track,
+          order,
+          beats: beats.filter((b) => b.main),
+          notes: beats.flatMap((b) =>
+            // The guide follows the recording if the band tuned down.
+            b.notes.map((n) => ({ ...n, midi: n.midi + (file.up || 0), at: b.at })),
+          ),
+        };
+        tabSpots = [];
+        $("tbBar").hidden = $("tbCur").hidden = true;
+        $("tbLoop").textContent = "";
+        $("tbTrack").replaceChildren(
+          ...tabs.players(score).map(([i, n]) => new Option(n, i, false, i === file.track)),
+        );
+        showScore();
+      }
+    } catch {
+      tabNow = null;
+      tabSay("This tab couldn't be opened.");
+      return;
+    }
+    tabAt = -1;
+    tabPaint(pos());
+  }
+  function showScore() {
+    const css = getComputedStyle(document.body),
+      ink = alphaTab.model.Color.fromJson(hex(css.color)),
+      dim = alphaTab.model.Color.fromJson(hex(getComputedStyle($("hint")).color)),
+      font = (size, bold) =>
+        alphaTab.model.Font.fromJson(`${bold ? "bold " : ""}${size}px Arial, sans-serif`);
+    tabApi?.destroy();
+    $("score").replaceChildren();
+    const el = $("score").appendChild(document.createElement("div")),
+      E2 = alphaTab.NotationElement,
+      settings = new alphaTab.Settings();
+    Object.assign(settings.core, {
+      engine: "svg",
+      useWorkers: false,
+      enableLazyLoading: false,
+      smuflFontSources: new Map([[alphaTab.FontFileFormat.Woff2, tabFont]]),
+    });
+    settings.player.playerMode = alphaTab.PlayerMode.Disabled;
+    settings.display.staveProfile = alphaTab.StaveProfile.Tab;
+    settings.display.padding = [12, 24, 4, 0];
+    for (const x of [
+      E2.ScoreTitle,
+      E2.ScoreSubTitle,
+      E2.ScoreArtist,
+      E2.ScoreAlbum,
+      E2.ScoreWords,
+      E2.ScoreMusic,
+      E2.ScoreWordsAndMusic,
+      E2.ScoreCopyright,
+      E2.TrackNames,
+      E2.GuitarTuning,
+      E2.EffectDynamics,
+    ])
+      settings.notation.elements.set(x, false);
+    const r = settings.display.resources;
+    r.staffLineColor = r.barSeparatorColor = r.barNumberColor = dim;
+    r.mainGlyphColor = r.secondaryGlyphColor = r.scoreInfoColor = ink;
+    r.tablatureFont = font(14, true);
+    tabApi = new alphaTab.AlphaTabApi(el, settings);
+    tabApi.postRenderFinished.on(() => {
+      const look = tabApi.boundsLookup;
+      if (!look || !tabNow) return;
+      tabSpots = tabNow.beats.map((b) => {
+        const s = b.beat && look.findBeat(b.beat),
+          bar = (s ? s.barBounds.masterBarBounds : look.findMasterBarByIndex(b.bar))?.visualBounds;
+        if (!bar) return null;
+        return { x: s ? s.onNotesX : bar.x + 12, y: bar.y, h: bar.h, left: bar.x, right: bar.x + bar.w };
+      });
+      tabAt = -1;
+      tabPaint(pos());
+    });
+    $("score").setAttribute("aria-label", "Tab for " + $("tbTrack").selectedOptions[0].textContent);
+    const mine = tabApi;
+    tabApi.renderScore(tabNow.score, [tabNow.track]);
+    setTimeout(() => {
+      if (tabApi === mine && tabOn() && !tabSpots.length)
+        tabSay("The tab couldn't be drawn. Reload to try again.");
+    }, 8000);
+  }
+  const hex = (rgb) => {
+    const c = document.createElement("canvas").getContext("2d");
+    c.fillStyle = rgb;
+    return c.fillStyle;
+  };
+  // Moves the marker to the note being played.
+  function tabPaint(p) {
+    if (!tabOn() || !tabSpots.length) return;
+    const list = tabNow.beats,
+      q = tabPlace(p) + 0.02;
+    let k = -1,
+      hi = list.length - 1,
+      lo = 0;
+    while (lo <= hi) {
+      const m = (lo + hi) >> 1;
+      if (list[m].at <= q) [k, lo] = [m, m + 1];
+      else hi = m - 1;
+    }
+    const s = tabSpots[Math.max(0, k)],
+      n = tabSpots[k + 1],
+      over = k < 0 || q > tabNow.order.at(-1).to;
+    $("tbBar").hidden = $("tbCur").hidden = !s || over;
+    if (!s) return;
+    if (!over) {
+      const next = list[k + 1]?.at ?? tabNow.order.at(-1).to,
+        part = Math.min(1, Math.max(0, (q - list[k].at) / (next - list[k].at || 1))),
+        to = n && n.y === s.y && n.x > s.x ? n.x : s.right;
+      $("tbCur").style.cssText = `left:${s.x + (to - s.x) * part}px;top:${s.y - 8}px;height:${s.h + 16}px`;
+      $("tbBar").style.cssText =
+        `left:${s.left}px;width:${s.right - s.left}px;top:${s.y - 8}px;height:${s.h + 16}px`;
+    }
+    if (tabAt === k) return;
+    const moved = tabAt < 0 || tabSpots[tabAt]?.y !== s.y;
+    tabAt = k;
+    if (moved) follow({ offsetTop: $("tbPage").offsetTop + s.y });
+    drawTabLoop();
+  }
+  function drawTabLoop() {
+    const l = loopT(),
+      rows = new Map();
+    if (l)
+      tabNow.beats.forEach((b, k) => {
+        const t = tabTime(b.at),
+          s = tabSpots[k];
+        if (!s || t < l[0] - 0.05 || t > l[1] - 0.05) return;
+        const r = rows.get(s.y) || { ...s };
+        rows.set(s.y, { ...r, left: Math.min(r.left, s.left), right: Math.max(r.right, s.right) });
+      });
+    $("tbLoop").innerHTML = [...rows.values()]
+      .map(
+        (s) =>
+          `<i style="left:${s.left}px;width:${s.right - s.left}px;top:${s.y - 8}px;height:${s.h + 16}px"></i>`,
+      )
+      .join("");
+  }
+  // Which beat was tapped. A repeated bar is played several times, so take the time closest to now.
+  function tabTap(e) {
+    const box = $("score").getBoundingClientRect(),
+      x = e.clientX - box.left,
+      y = e.clientY - box.top,
+      hit = tabApi?.boundsLookup?.getBeatAtPos(x, y),
+      now = tabPlace(pos());
+    let list = hit ? tabNow.beats.filter((b) => b.beat === hit) : [];
+    // A blank bar, or a second voice: take the bar that was tapped.
+    if (!list.length)
+      list = tabNow.beats.filter((_, k) => {
+        const s = tabSpots[k];
+        return s && x >= s.left && x <= s.right && y >= s.y - 20 && y <= s.y + s.h + 20;
+      });
+    if (!list.length) return null;
+    return list.reduce((a, b) => (Math.abs(b.at - now) < Math.abs(a.at - now) ? b : a), list[0]);
+  }
+  $("score").onclick = (e) => {
+    const b = tabOn() && tabTap(e);
+    if (!b) return;
+    hold = 0;
+    if (lining) {
+      S.tab.at = Math.round(tabs.beatAtSeconds(S.beats, pos()) - b.at * S.tab.by);
+      moveTab(0);
+    } else if (loop) {
+      const i = barAt(tabTime(b.at) + 0.05);
+      tapLoop(i, i);
+    } else seek(Math.max(0, tabTime(b.at)));
+  };
+  const moveTab = (by) => {
+    S.tab.at += by;
+    tabAt = -1;
+    resync();
+    tabPaint(pos());
+    save();
+  };
+  $("tbLess").onclick = () => moveTab(-0.5);
+  $("tbMore").onclick = () => moveTab(0.5);
+  $("tbLine").onclick = $("tbDone").onclick = () => {
+    lining = !lining;
+    redraw();
+  };
+  $("tbOpts").onclick = () => $("dTab").showModal();
+  $("tbDel").onclick = () => {
+    $("dTab").close();
+    delete S.tab;
+    tabNow = null;
+    tabSay("");
+    redraw();
+    save();
+  };
+  $("tbOpen").onclick = $("tbFile").onclick = () => {
+    $("dTab").close();
+    $("file").click();
+  };
+  $("tbTrack").onchange = (e) => {
+    S.tab.track = +e.target.value;
+    S.tab.chosen = true;
+    drawTab();
+    resync();
+    save();
+  };
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => tabOn() && showScore());
 
   /* ---------- drawing ---------- */
   const arrow = (d) =>
@@ -1013,12 +1350,26 @@
   let fresh = true; // just started or moved, so a picked chord should sound without waiting for the bar line
   function resync() {
     fresh = true;
+    tabNote = -1;
     const p = pos();
     nextSlot = Math.max(0, beatAt(p) * sub());
     while (slotT(nextSlot) < p - 0.02) nextSlot++;
   }
   const loopT = () =>
     loop && [S.beats[bars[loop[0]][0]], bars[loop[1] + 1] ? S.beats[bars[loop[1] + 1][0]] : S.dur];
+  function playTab(p, end, l, vol) {
+    const list = tabNow.notes;
+    if (tabNote < 0) tabNote = list.findIndex((n) => tabTime(n.at) >= p - 0.02);
+    if (tabNote < 0) tabNote = list.length;
+    for (; tabNote < list.length; tabNote++) {
+      const n = list[tabNote],
+        at = tabTime(n.at);
+      if (at >= end || (l && at >= l[1] - 0.02)) return;
+      const long = (tabTime(n.at + n.long) - at) / rate,
+        t = Math.max(ctx.currentTime, ctx.currentTime + (at - p) / rate);
+      if (vol > 0) note(n.midi, t, vol * 0.42, n.muted ? 0.05 : Math.min(4.8, Math.max(0.12, long)));
+    }
+  }
   function run() {
     if (!playing || counting) return;
     let p = pos();
@@ -1034,6 +1385,7 @@
     }
     const end = p + 0.14 * rate,
       vol = guideOn ? $("vGtr").value / 100 : 0;
+    if (tabOn()) playTab(p, end, l, vol);
     while (slotT(nextSlot) < end && (!l || slotT(nextSlot) < l[1] - 0.02)) {
       const k = nextSlot++,
         t = Math.max(ctx.currentTime, ctx.currentTime + (slotT(k) - p) / rate),
@@ -1042,6 +1394,7 @@
         sl = slotOf(i, k % u);
       if (clickOn && k % u === 0) tick(t, sl % barLen() === 0);
       // Someone picking gets each chord once, on the bar line or where it changes, and it rings.
+      if (tabOn()) continue; // the guide plays the tab itself
       if (picking()) {
         if (k % u) continue;
         const c = shown(S.chords[i]);
@@ -1134,6 +1487,7 @@
     }
     if (media) media.currentTime = t;
     fresh = true;
+    tabNote = -1;
     nextSlot = Math.max(0, beatAt(t) * sub());
     while (slotT(nextSlot) < t - 0.02) nextSlot++;
     paint();
@@ -1180,6 +1534,7 @@
       [...el.children].forEach((d, h) => d.classList.toggle("wait", on && Math.floor(sl / barLen()) !== h));
       curSlot = playing ? sl : -1;
     }
+    tabPaint(p);
     if (view === "lyr" && S.lyr) {
       const l = sung();
       let n = sy ? sy.k - 1 : -1;
@@ -1404,12 +1759,14 @@
   }
 
   /* ---------- analysing audio ---------- */
-  let worker = null;
-  function analyse(y) {
+  let worker = null,
+    stopRun = null;
+  function analyse(y, tempo = 0) {
     return new Promise((ok, no) => {
+      stopRun = () => no(new Error("cancelled"));
       const src =
           chordEngine.toString() +
-          `;const e=chordEngine();onmessage=m=>{try{postMessage({r:e.analyse(m.data,22050,p=>postMessage({p}))})}catch(x){postMessage({x:x.message})}}`,
+          `;const e=chordEngine();onmessage=m=>{try{postMessage({r:e.analyse(m.data.y,22050,p=>postMessage({p}),m.data.tempo)})}catch(x){postMessage({x:x.message})}}`,
         u = URL.createObjectURL(new Blob([src], { type: "text/javascript" }));
       worker?.terminate();
       const w = (worker = new Worker(u));
@@ -1425,7 +1782,7 @@
         }
       };
       w.onerror = (e) => no(new Error(e.message));
-      w.postMessage(y, [y.buffer]);
+      w.postMessage({ y, tempo }, [y.buffer]);
     });
   }
   async function decode(data, sr) {
@@ -1473,7 +1830,7 @@
     version: r.version,
   });
   // Runs the open song through the current engine again. Name, lyrics, capo and tuning stay.
-  async function reanalyse() {
+  async function reanalyse(tempo = S.tempo || 0) {
     pause();
     const me = ++job;
     $("busyT").textContent = "Updating this song";
@@ -1485,16 +1842,19 @@
     try {
       const y = await decode(await blobNow.arrayBuffer(), 22050);
       if (me !== job) return;
-      const r = await analyse(y);
+      const r = await analyse(y, tempo);
       if (me !== job) return;
       snap();
       clr();
       const mine = S.preset === "mine" && r.meter === S.meter && r.sub === sub();
-      Object.assign(S, fromAnalysis(r), { edited: false, preset: mine ? "mine" : "song" });
+      withTab(() =>
+        Object.assign(S, fromAnalysis(r), { edited: false, tempo, preset: mine ? "mine" : "song" }),
+      );
       redraw();
       seek(S.beats[0] || 0);
       save();
       $("dBusy").close();
+      return true;
     } catch {
       if (me !== job) return;
       $("busyT").textContent = "Couldn't update this song";
@@ -1559,6 +1919,7 @@
     job++;
     worker?.terminate();
     worker = null;
+    stopRun?.();
     $("dBusy").close();
   };
   $("dBusy").oncancel = () => {
@@ -1566,6 +1927,7 @@
     job++;
     worker?.terminate();
     worker = null;
+    stopRun?.();
   };
   $("open").onclick = () => {
     $("dAdd").close();
@@ -1576,17 +1938,20 @@
     const bare = (f) => f.name.replace(/\.[^.]+$/, ""),
       isText = (f) => /\.(lrc|txt)$/i.test(f.name),
       texts = list.filter(isText),
-      songs = list.filter((f) => !isText(f));
+      tab = list.find((f) => TAB_FILE.test(f.name)),
+      songs = list.filter((f) => !isText(f) && !TAB_FILE.test(f.name));
     if (!songs.length) {
-      if (!texts.length) return;
+      if ((!texts.length && !tab) || adding) return;
       if (document.body.classList.contains("home")) {
         $("busyT").textContent = "Which song is that for?";
-        $("busyP").textContent =
-          "Open the song first, then add the lyrics file. Or pick the song and its lyrics together.";
+        $("busyP").textContent = "Open the song first, then add the file. Or pick them together.";
         $("bar").hidden = true;
         $("busyX").textContent = "Close";
         $("dBusy").showModal();
-      } else if (setLyrics(await texts[0].text())) $("dLyr").close();
+      } else {
+        if (texts.length && setLyrics(await texts[0].text())) $("dLyr").close();
+        if (tab) await addTab(new Uint8Array(await tab.arrayBuffer()), tab.name);
+      }
       return;
     }
     $("dAdd").close();
@@ -1609,9 +1974,18 @@
       $("busyX").textContent = "Close";
       if (!$("dBusy").open) $("dBusy").showModal();
     }
+    if (tab && songs.length === 1 && !failed.length)
+      await addTab(new Uint8Array(await tab.arrayBuffer()), tab.name);
     adding = false;
     if (songs.length > 1) goHome();
-    else if (!failed.length) askPart();
+    if (songs.length > 1 && tab && !failed.length) {
+      $("busyT").textContent = "The tab wasn't added";
+      $("busyP").textContent = "Open its song first, then add the tab.";
+      $("bar").hidden = true;
+      $("busyX").textContent = "Close";
+      $("dBusy").showModal();
+    }
+    if (songs.length === 1 && !failed.length) askPart();
   }
   $("file").onchange = (e) => {
     const list = [...e.target.files];
@@ -1947,6 +2321,7 @@
           simple: S.simple,
           strum: S.strum,
           preset: S.preset,
+          tempo: S.tempo || 0,
         }),
       );
     };
@@ -2045,6 +2420,7 @@
     S.beats = S.beats.filter((_, i) => i % 2 === o);
     S.chords = S.chords.filter((_, i) => i % 2 === o);
     S.phase = mod((S.phase - o) / 2, S.meter);
+    if (S.tab) Object.assign(S.tab, { at: (S.tab.at - o) / 2, by: S.tab.by / 2 });
     S.found = sub() === 4 ? two.filter((_, i) => i % 2 === 0) : two;
     S.sub = 4;
     S.preset = "song";
@@ -2067,6 +2443,7 @@
     S.beats = b;
     S.chords = c;
     S.phase = mod(S.phase, S.meter) * 2;
+    if (S.tab) Object.assign(S.tab, { at: S.tab.at * 2, by: S.tab.by * 2 });
     const bar = S.found.slice(0, barLen()),
       both = sub() === 4 ? bar : widen(bar),
       n = both.length / 2;
@@ -2092,7 +2469,7 @@
   $("undo").onclick = () => {
     delete S.level;
     delete S.fine;
-    Object.assign(S, JSON.parse(undo.pop()));
+    withTab(() => Object.assign(S, JSON.parse(undo.pop())));
     clr();
     S.key = E.findKey(S.chords);
     done();
@@ -2246,6 +2623,11 @@
   $("dBusy").addEventListener("close", askPart);
   const setPart = (part) => {
     if (S.part === part) return;
+    if (S.tab && !S.tab.chosen && tabNow?.file === S.tab) {
+      S.part = part;
+      S.tab.track = leadOf(tabs.players(tabNow.score))[0];
+      drawTab();
+    }
     fresh = true;
     S.part = part;
     if (ctx) hush(ctx.currentTime);
@@ -2341,6 +2723,12 @@
     view = "ov";
     redraw();
     $("chart").scrollTop = 0;
+  };
+  $("tabT").onclick = () => {
+    view = "tab";
+    hold = 0;
+    redraw();
+    resync();
   };
   $("tabC").onclick = () => {
     view = "ch";

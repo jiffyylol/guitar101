@@ -1029,3 +1029,84 @@ body.home > footer {
 .line.timed.cur .now {
   color: var(--red);
 }
+
+/* Tab view */
+#tbTools,
+#tbMove {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 12px;
+  position: relative;
+  z-index: 1;
+}
+#tbMove span {
+  flex: 1;
+  color: var(--dim);
+}
+#tbTrack {
+  flex: 0 1 220px;
+  min-width: 0;
+  height: 44px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 22px;
+  background: var(--soft);
+  color: var(--ink);
+  font: inherit;
+}
+#tbPage {
+  position: relative;
+  padding-bottom: 40vh;
+}
+#score {
+  position: relative;
+  cursor: pointer;
+}
+#tbBar,
+#tbCur,
+#tbLoop i {
+  position: absolute;
+  border-radius: 6px;
+}
+#tbBar {
+  background: var(--soft);
+  opacity: 0.75;
+}
+#tbCur {
+  width: 3px;
+  background: var(--red);
+}
+#tbLoop i {
+  border: 1.5px solid var(--red);
+  opacity: 0.6;
+}
+#tbEmpty a {
+  color: var(--red);
+}
+#tbSay:empty {
+  display: none;
+}
+#tbMove {
+  margin-block: 4px;
+}
+#tbMsg {
+  margin: 4px 0;
+  color: var(--dim);
+}
+#tbTools button {
+  flex: none;
+  white-space: nowrap;
+}
+@media (max-width: 640px) {
+  /* The tab needs the room more than the strums do. */
+  .tabbing .mid {
+    display: none;
+  }
+  #tbTrack {
+    flex: 1;
+  }
+  #tbTools {
+    margin-bottom: 4px;
+  }
+}

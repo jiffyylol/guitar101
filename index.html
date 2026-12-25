@@ -52,7 +52,7 @@
       <input
         type="file"
         id="file"
-        accept="audio/*,video/mp4,video/webm,.mp3,.m4a,.wav,.ogg,.flac,.lrc,.txt"
+        accept="audio/*,video/mp4,video/webm,.mp3,.m4a,.wav,.ogg,.flac,.lrc,.txt,.gp,.gp3,.gp4,.gp5,.gpx,.xml,.musicxml,.mxl,.capx"
         multiple
         hidden
       />
@@ -76,11 +76,42 @@
       <div class="tabs pad" role="tablist">
         <button class="tab" role="tab" id="tabL">Lyrics</button
         ><button class="tab" role="tab" id="tabC">Chords</button
-        ><button class="tab" role="tab" id="tabO">Overview</button><span id="hint"></span>
+        ><button class="tab" role="tab" id="tabO">Overview</button
+        ><button class="tab" role="tab" id="tabT">Tab</button><span id="hint"></span>
+      </div>
+      <p id="tbMsg" class="pad" role="status" hidden></p>
+      <div id="tbMove" class="pad" hidden>
+        <span>Tap the note you hear</span>
+        <button id="tbLess" aria-label="Move the tab earlier">◀</button
+        ><button id="tbMore" aria-label="Move the tab later">▶</button
+        ><button class="go" id="tbDone">Done</button>
       </div>
       <div id="chart" class="pad">
         <div id="lyTools" hidden>
           <button id="lySync">Sync lyrics</button><button id="lyEdit">Edit lyrics</button>
+        </div>
+        <div id="tbTools" hidden>
+          <select id="tbTrack" aria-label="Instrument"></select>
+          <button id="tbLine">Line up</button
+          ><button id="tbOpts" aria-label="Change or remove this tab">•••</button>
+        </div>
+        <div id="tabv" hidden>
+          <div class="empty" id="tbEmpty">
+            <h2>Follow a tab</h2>
+            <p>Open a Guitar Pro or MusicXML file and it scrolls with the song.</p>
+            <button class="go" id="tbOpen">Open a tab</button>
+            <p id="tbSay" role="status"></p>
+            <p>
+              <a id="tbFind" target="_blank" rel="noopener">Find one on Ultimate Guitar</a><br />Pick a result
+              marked Guitar Pro.
+            </p>
+          </div>
+          <div id="tbPage">
+            <div id="tbLoop"></div>
+            <div id="tbBar"></div>
+            <div id="tbCur"></div>
+            <div id="score" role="img"></div>
+          </div>
         </div>
         <div id="ov"></div>
         <div id="lyr"></div>
@@ -177,6 +208,13 @@
         <button data-p="rhythm">Rhythm<small>Shows when to strum</small></button
         ><button data-p="pick">Picking<small>Shows the chord shapes and the beat</small></button>
       </div>
+    </dialog>
+    <dialog id="dTab">
+      <h2>Tab</h2>
+      <div class="list">
+        <button id="tbFile">Open another tab</button><button id="tbDel">Remove this tab</button>
+      </div>
+      <div class="row end"><button class="go" data-x>Done</button></div>
     </dialog>
     <dialog id="dStrum">
       <h2 id="partT">Strumming</h2>
@@ -313,6 +351,7 @@
     </dialog>
     <script src="engine.js"></script>
     <script src="tags.js"></script>
+    <script src="tab.js"></script>
     <script src="app.js"></script>
   </body>
 </html>

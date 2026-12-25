@@ -115,7 +115,8 @@ function chordEngine() {
     return { env: level(env), mid: level(mid), high: level(high), low, ring, fps: sr / hop };
   }
 
-  function findBeats(env, fps) {
+  // A known tempo, from a tab file for example, narrows the search to within 3% of it.
+  function findBeats(env, fps, known) {
     const maxLag = Math.round(fps * 4.2),
       ac = new Float32Array(maxLag + 1),
       n = env.length;
@@ -131,11 +132,11 @@ function chordEngine() {
     };
     let best = 0,
       bpm = 100;
-    for (let t = 55; t <= 200; t += 0.25) {
+    for (let t = known ? known * 0.97 : 55; t <= (known ? known * 1.03 : 200); t += 0.25) {
       const l = (60 * fps) / t,
         s =
           (at(l) + 0.6 * at(2 * l) + 0.4 * at(4 * l) + 0.25 * at(l / 2)) *
-          Math.exp(-0.5 * Math.pow(Math.log2(t / 105) / 0.75, 2));
+          (known ? 1 : Math.exp(-0.5 * Math.pow(Math.log2(t / 105) / 0.75, 2)));
       if (s > best) {
         best = s;
         bpm = t;
@@ -758,14 +759,14 @@ function chordEngine() {
     return level.slice(0, half).every((v, i) => Math.abs(v - level[i + half]) <= 0.36);
   }
 
-  function analyse(y, sr, progress = () => {}) {
+  function analyse(y, sr, progress = () => {}, tempo = 0) {
     let pk = 0;
     for (const v of y) pk = Math.max(pk, Math.abs(v));
     if (pk < 1e-4) throw new Error("silent");
     y = y.map((v) => v / pk);
     const dur = y.length / sr,
       on = onsets(y, sr, progress);
-    let beats = findBeats(on.env, on.fps);
+    let beats = findBeats(on.env, on.fps, tempo);
     progress(0.3);
     if (beats.length < 4) throw new Error("short");
     const nf = noteFrames(y, sr, progress);
@@ -773,6 +774,7 @@ function chordEngine() {
       ch = decode(c, () => 0.5),
       bar = findBars(ch, on, beats, c);
     if (
+      !tempo &&
       beats.length > 24 &&
       bar.meter === 4 &&
       countedDouble(ch, beats) &&
