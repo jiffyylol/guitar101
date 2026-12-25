@@ -36,7 +36,7 @@ test("finds the chords and tempo of G D Em C at 100 bpm", () => {
   ];
   const chords = [...song, ...song, ...song, ...song];
   const r = engine.analyse(render(chords, 100), RATE);
-  const bpm = (60 * (r.beats.length - 9)) / (r.beats[r.beats.length - 5] - r.beats[4]);
+  const bpm = tempo(r);
   assert.ok(Math.abs(bpm - 100) < 2, `tempo was ${bpm.toFixed(1)}`);
 
   let right = 0;
@@ -62,6 +62,100 @@ test("hears three beats in a bar from the strumming alone", () => {
             Math.sin((2 * Math.PI * 440 * 2 ** ((midi - 69) / 12) * i) / RATE) * Math.exp((-6 * i) / RATE);
     }
   assert.equal(engine.analyse(audio, RATE).meter, 3);
+});
+
+// Repeats a strumming pattern, given as the slots that get a strum, under a list of chords.
+// Strums on the beat are louder, as people play them. A drum can tap every beat too.
+function strummed({ slots, perBeat, beatsLong, bpm, times, chords, drum = 0 }) {
+  const beat = 60 / bpm,
+    audio = new Float32Array(Math.ceil(times * beatsLong * beat * RATE));
+  for (let n = 0; n < times; n++)
+    for (const s of slots) {
+      const start = Math.round((n * beatsLong + s / perBeat) * beat * RATE),
+        [root, quality] = chords[n % chords.length],
+        loud = s % perBeat ? 1 : 1.5;
+      for (let i = 0; i < 0.5 * RATE && start + i < audio.length; i++)
+        for (const midi of [36 + root, ...SHAPES[quality].map((k) => 48 + root + k)])
+          audio[start + i] +=
+            loud *
+            Math.sin((2 * Math.PI * 440 * 2 ** ((midi - 69) / 12) * i) / RATE) *
+            Math.exp((-6 * i) / RATE);
+    }
+  let noise = 1;
+  for (let b = 0; drum && b < times * beatsLong; b++)
+    for (let i = 0, start = Math.round(b * beat * RATE); i < 0.08 * RATE; i++) {
+      noise = (noise * 16807) % 2147483647;
+      audio[start + i] += drum * (noise / 1073741824 - 1) * Math.exp((-60 * i) / RATE);
+    }
+  return audio;
+}
+const picture = (r) => r.strum.map((d) => d || ".").join(""),
+  tempo = (r) => (60 * (r.beats.length - 9)) / (r.beats[r.beats.length - 5] - r.beats[4]);
+
+test("keeps both bars of a two-bar strumming pattern", () => {
+  // 4/4, chord changes every two bars. The strums in bar two differ from bar one.
+  const r = engine.analyse(
+    strummed({
+      slots: [0, 3, 4, 5, 9, 10, 11, 12, 14, 15],
+      perBeat: 2,
+      beatsLong: 8,
+      bpm: 100,
+      times: 12,
+      chords: [
+        [7, ""],
+        [0, ""],
+        [2, ""],
+        [7, ""],
+      ],
+    }),
+    RATE,
+  );
+  assert.equal(r.meter, 4);
+  assert.equal(r.strum.length, 16);
+  assert.equal(picture(r), "D..UDU...UDUD.DU");
+});
+
+test("gives one bar when every bar is the same", () => {
+  const r = engine.analyse(
+    strummed({
+      slots: [0, 2, 3, 5, 6, 7],
+      perBeat: 2,
+      beatsLong: 4,
+      bpm: 100,
+      times: 24,
+      chords: [
+        [7, ""],
+        [2, ""],
+        [4, "m"],
+        [0, ""],
+      ],
+    }),
+    RATE,
+  );
+  assert.equal(picture(r), "D.DU.UDU");
+});
+
+test("does not halve a fast song that has sixteenth-note strums", () => {
+  // Chords last two bars, which on its own looks like a slow song counted double.
+  const r = engine.analyse(
+    strummed({
+      slots: [0, 3, 6, 8, 11, 14, 16, 19, 22, 24, 28],
+      perBeat: 4,
+      beatsLong: 8,
+      bpm: 139,
+      times: 16,
+      drum: 4,
+      chords: [
+        [6, "m"],
+        [9, ""],
+        [2, ""],
+        [6, "m"],
+      ],
+    }),
+    RATE,
+  );
+  assert.ok(Math.abs(tempo(r) - 139) < 3, `tempo was ${tempo(r).toFixed(1)}`);
+  assert.equal(r.sub, 4);
 });
 
 test("refuses silence", () => {

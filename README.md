@@ -36,7 +36,7 @@ The analysis is in `engine.js`. It is plain JavaScript with no libraries and run
 2. **Notes.** An FFT gives the frequencies in each moment. Real notes have overtones that look like other notes, so it uses non-negative least squares to explain those away.
 3. **Chords.** The notes in each beat are compared to templates for major, minor, 7, maj7, m7, sus2, sus4 and add9 chords. The Viterbi algorithm picks the most likely sequence, so one noisy beat doesn't cause a wrong chord change.
 4. **Bars and key.** It picks the bar lines where chord changes and bass hits line up best, estimates the key, then finds the chords again using both.
-5. **Strumming.** It averages how hard each eighth or sixteenth note is hit across every bar, listening only in the range where a guitar is loudest.
+5. **Strumming.** It averages how hard each eighth or sixteenth note is hit across every bar, listening only in the range where a guitar is loudest. If a section clearly alternates between two different bars, it keeps both.
 
 ## Accuracy
 
@@ -50,10 +50,10 @@ Those songs were all made with a synthesizer. Real players are harder. On 82 pho
 
 | Real recordings        | Score |
 | ---------------------- | ----- |
-| Chord (major or minor) | 86%   |
-| Strums, any direction  | 87%   |
-| Down-strokes           | 85%   |
-| Up-strokes             | 68%   |
+| Chord (major or minor) | 87%   |
+| Strums, any direction  | 89%   |
+| Down-strokes           | 86%   |
+| Up-strokes             | 70%   |
 
 These are solo guitar, so a full band will score lower. Strum scores are F1, which counts both missed and extra strums.
 
@@ -69,7 +69,9 @@ node test/score_real.js PATH  # scores real recordings, see the file for the dow
 ## Known problems
 
 - Strumming works best on songs that are mostly guitar. Drums hide the guitar, so expect mistakes with a full band.
-- Strumming patterns that take two bars to repeat are squeezed into one.
+- With two guitars it can't tell the lead from the rhythm. It mixes them together and may miss quick strums.
+- When a player stops the strings, it can hear that as a strum.
+- One strumming pattern is used for the whole song, even if the verse and chorus differ.
 - Some songs are heard at half or double speed. Tap the bpm to fix it.
 - Not every file has lyrics in it, and plain lyrics have to be synced by tapping along once.
 - 6/8 songs are read as 3/4 or 4/4. A pause in the middle of a song can shift the bar lines after it.

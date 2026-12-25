@@ -58,7 +58,8 @@ for (const file of fs.readdirSync(dir).filter((f) => f.endsWith(".strums"))) {
   const found = [];
   for (let i = 0; i + 1 < song.beats.length; i++)
     for (let s = 0; s < song.sub; s++) {
-      const beat = (((i - song.phase) % song.meter) + song.meter) % song.meter,
+      const beats = song.strum.length / song.sub, // in the pattern, which may be two bars long
+        beat = (((i - song.phase) % beats) + beats) % beats,
         stroke = song.strum[beat * song.sub + s],
         t = song.beats[i] + ((song.beats[i + 1] - song.beats[i]) * s) / song.sub;
       if (stroke && t > labels[0].t - 0.1 && t < labels[labels.length - 1].t + 0.1) found.push({ t, stroke });

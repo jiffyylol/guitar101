@@ -170,6 +170,11 @@ h1 {
   border-radius: 12px;
   height: 44px;
 }
+#slots div {
+  flex: 1;
+  display: flex;
+  transition: opacity 0.15s;
+}
 #slots span {
   flex: 1;
   display: grid;
@@ -933,8 +938,27 @@ body.home > footer {
   width: 3px;
   height: 3px;
 }
+#bars .tight {
+  font-size: 0.62em;
+}
+/* Two bars: one row each, with the one not being played faded. */
+#slots.two {
+  flex-direction: column;
+  height: auto;
+  gap: 2px;
+}
+#slots.two span {
+  height: 26px;
+}
+#slots.two .wait {
+  opacity: 0.4;
+}
 #pads {
   display: grid;
+}
+#pads h3 {
+  grid-column: 1/-1;
+  margin: 6px 0 0;
 }
 #lyTools {
   max-width: 760px;

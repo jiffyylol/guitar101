@@ -36,7 +36,14 @@ for (const [kind, suffix] of [
 
     // Compare strums on a sixteenth-note grid. A wrong tempo makes the pattern wrong too.
     const grid = (slots, sub) => new Set(slots.map((s) => (s * 4) / sub)),
-      want = grid(song.slots, song.sub),
+      // A two-bar answer is compared with the same bar played twice.
+      repeats = r.strum.length / (r.meter * r.sub),
+      want = grid(
+        Array.from({ length: repeats }, (_, k) =>
+          song.slots.map((s) => s + k * song.meter * song.sub),
+        ).flat(),
+        song.sub,
+      ),
       got = grid(
         r.strum.flatMap((d, i) => (d ? [i] : [])),
         r.sub,

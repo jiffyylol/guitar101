@@ -314,6 +314,10 @@
   // Strum slots per beat: 2 for eighth notes, 4 for sixteenths.
   const TUNINGS = ["Standard", "Tune down a half step", "Tune down a whole step"];
   const sub = () => S.sub || 2,
+    // A pattern lasts one bar, or two when the player alternates between them.
+    barLen = () => S.meter * sub(),
+    fits = (p) => !!p && (p.length === barLen() || p.length === barLen() * 2),
+    slotOf = (beat, part) => mod((beat - S.phase) * sub() + part, S.strum.length),
     tuned = ["", "tuned down a half step", "tuned down a whole step"],
     bpmOf = (s) => Math.round((60 * (s.beats.length - 1)) / (s.beats[s.beats.length - 1] - s.beats[0]));
   const PRE = {
@@ -462,7 +466,8 @@
           if (t === a || !eq(c, prev)) {
             let e = t + 1;
             while (e < z && eq(shown(S.chords[e]), c)) e++;
-            h += `<span data-t="${t}" style="grid-column:${t - a + 1}/${e - a + 1}">${c ? label(c) : ""}</span>`;
+            const tight = e - t === 1 && c && label(c).length > 2;
+            h += `<span data-t="${t}" class="${tight ? "tight" : ""}" style="grid-column:${t - a + 1}/${e - a + 1}">${c ? label(c) : ""}</span>`;
           }
           prev = c;
         }
@@ -745,20 +750,36 @@
           ? '<svg viewBox="0 0 24 34"><path d="M4 9l16 16M20 9L4 25" stroke="currentColor" stroke-width="4"/></svg>'
           : "<svg></svg>";
   function slots() {
-    if (S.preset !== "mine" || S.strum?.length !== S.meter * sub())
-      S.strum = pat(S.preset === "mine" ? "song" : S.preset);
+    if (S.preset !== "mine" || !fits(S.strum)) S.strum = pat(S.preset === "mine" ? "song" : S.preset);
     const nm = { D: "down", U: "up", X: "mute", "": "rest" };
-    $("slots").innerHTML = S.strum.map((d) => `<span>${d ? arrow(d) : "<i></i>"}</span>`).join("");
     const u = sub(),
-      count = (i) => (i % u ? (u === 4 ? ["", "e", "&", "a"][i % 4] : "&") : i / u + 1);
+      n = barLen(),
+      two = S.strum.length > n,
+      halves = two ? [0, 1] : [0],
+      count = (i) => (i % u ? (u === 4 ? ["", "e", "&", "a"][i % 4] : "&") : (i % n) / u + 1),
+      each = (h, f) =>
+        S.strum
+          .slice(h * n, (h + 1) * n)
+          .map((d, i) => f(d, h * n + i))
+          .join("");
+    $("slots").innerHTML = halves
+      .map((h) => `<div>${each(h, (d) => `<span>${d ? arrow(d) : "<i></i>"}</span>`)}</div>`)
+      .join("");
     $("slots").classList.toggle("fine", u === 4);
+    $("slots").classList.toggle("two", two);
     $("pads").style.gridTemplateColumns = `repeat(${S.meter * 2}, minmax(0, 1fr))`;
-    $("pads").innerHTML = S.strum
+    $("pads").innerHTML = halves
       .map(
-        (d, i) =>
-          `<button data-i="${i}" aria-label="${count(i)}: ${nm[d]}">${d ? arrow(d) : "<svg></svg>"}<span>${count(i) === "&" ? "&amp;" : count(i)}</span></button>`,
+        (h) =>
+          (two ? `<h3>Bar ${h + 1}</h3>` : "") +
+          each(
+            h,
+            (d, i) =>
+              `<button data-i="${i}" aria-label="${two ? `Bar ${h + 1}, ` : ""}${count(i)}: ${nm[d]}">${d ? arrow(d) : "<svg></svg>"}<span>${count(i) === "&" ? "&amp;" : count(i)}</span></button>`,
+          ),
       )
       .join("");
+    press("twoB", two);
     press("sixt", u === 4);
     $("trim").hidden = S.level?.length !== S.found.length;
     $("preset").innerHTML = Object.entries(PRE)
@@ -997,8 +1018,8 @@
         t = Math.max(ctx.currentTime, ctx.currentTime + (slotT(k) - p) / rate),
         u = sub(),
         i = Math.floor(k / u),
-        sl = mod(i - S.phase, S.meter) * u + (k % u);
-      if (clickOn && k % u === 0) tick(t, sl === 0);
+        sl = slotOf(i, k % u);
+      if (clickOn && k % u === 0) tick(t, sl % barLen() === 0);
       if (vol > 0 && S.strum[sl]) strum(shown(S.chords[i]), S.strum[sl], t, vol);
     }
   }
@@ -1118,11 +1139,15 @@
       const u = sub();
       let part = u - 1;
       while (part && p < slotT(i * u + part) - 0.01) part--;
-      sl = mod(i - S.phase, S.meter) * u + part;
+      sl = slotOf(i, part);
     }
     if (sl !== curSlot) {
-      $("slots").children[curSlot]?.classList.remove("on");
-      if (playing && !counting) $("slots").children[sl]?.classList.add("on");
+      const el = $("slots"),
+        all = el.getElementsByTagName("span"),
+        on = playing && !counting;
+      all[curSlot]?.classList.remove("on");
+      if (on) all[sl]?.classList.add("on");
+      [...el.children].forEach((d, h) => d.classList.toggle("wait", on && Math.floor(sl / barLen()) !== h));
       curSlot = playing ? sl : -1;
     }
     if (view === "lyr" && S.lyr) {
@@ -1968,7 +1993,7 @@
   $("shift").onclick = () => {
     snap();
     clr();
-    S.phase = mod(S.phase + 1, S.meter);
+    S.phase = mod(S.phase + 1, S.meter * 2);
     done();
   };
   // Half tempo: two old bars become one, so its strums become sixteenth notes.
@@ -1977,7 +2002,7 @@
     snap();
     clr();
     const o = mod(S.phase, 2),
-      two = [...S.found, ...S.found];
+      two = S.found.length > barLen() ? S.found : [...S.found, ...S.found];
     S.beats = S.beats.filter((_, i) => i % 2 === o);
     S.chords = S.chords.filter((_, i) => i % 2 === o);
     S.phase = mod((S.phase - o) / 2, S.meter);
@@ -1988,6 +2013,7 @@
     delete S.level;
     done();
   };
+  // Double tempo: one old bar becomes two.
   $("dbl").onclick = () => {
     if (S.beats.length > 3000) return;
     snap();
@@ -2001,9 +2027,11 @@
     });
     S.beats = b;
     S.chords = c;
-    S.phase = mod(S.phase * 2, S.meter);
-    const first = S.found.slice(0, S.found.length / 2);
-    S.found = sub() === 4 ? first : widen(first);
+    S.phase = mod(S.phase, S.meter) * 2;
+    const bar = S.found.slice(0, barLen()),
+      both = sub() === 4 ? bar : widen(bar),
+      n = both.length / 2;
+    S.found = both.every((d, i) => d === both[(i + n) % both.length]) ? both.slice(0, n) : both;
     S.sub = 2;
     S.preset = "song";
     delete S.fine;
@@ -2082,9 +2110,16 @@
       fit = (p) => (to4 ? widen(p) : p.filter((_, i) => i % 2 === 0));
     // Remember the quick strums so switching back brings them along.
     if (!to4) S.fine = S.found;
-    S.found = to4 && S.fine?.length === S.meter * 4 ? S.fine : fit(S.found);
+    S.found = to4 && S.fine?.length === S.found.length * 2 ? S.fine : fit(S.found);
     S.strum = fit(S.strum);
     S.sub = to4 ? 4 : 2;
+    slots();
+    save();
+  };
+  $("twoB").onclick = () => {
+    snap();
+    S.strum = S.strum.length > barLen() ? S.strum.slice(0, barLen()) : [...S.strum, ...S.strum];
+    S.preset = "mine";
     slots();
     save();
   };
@@ -2166,7 +2201,7 @@
     S.strum[i] = o[(o.indexOf(S.strum[i]) + 1) % 4];
     S.preset = "mine";
     slots();
-    $("pads").children[i].focus();
+    $("pads").querySelector(`[data-i="${i}"]`).focus();
     save();
   };
   const tapLoop = (a, z) => {

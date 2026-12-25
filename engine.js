@@ -1,7 +1,7 @@
 // Song analysis: audio samples in, beats + chords + strumming out.
 // Runs inside a Web Worker (see index.html) and in Node for tests, so it touches no DOM.
 function chordEngine() {
-  const VERSION = 4; // songs analysed by an older version are analysed again when opened
+  const VERSION = 6; // songs analysed by an older version are analysed again when opened
   const QUALS = {
     "": [0, 4, 7],
     m: [0, 3, 7],
@@ -438,8 +438,10 @@ function chordEngine() {
     // Either one can be thin in a short song, so they are added together.
     const f = go(4),
       t = go(3),
-      strums = repeats(mid, fps, beats, 3) - repeats(mid, fps, beats, 4),
-      three = t[0] - f[0] + strums > 0.08 && (t[0] > 0.4 || strums > 0.4);
+      // A pattern can take one bar or two to come round again.
+      best = (m) => Math.max(repeats(mid, fps, beats, m), repeats(mid, fps, beats, 2 * m)),
+      strums = best(3) - best(4),
+      three = t[0] - f[0] + strums > 0.08 && (t[0] > 0.4 || strums > 0.55);
     if (!three) return { meter: 4, phase: f[1] };
     // Too few clean chord changes to say where the bar starts, so use how much the notes themselves shift.
     return { meter: 3, phase: t[0] > 0.4 ? t[1] : biggestShift(c, 3) };
@@ -472,13 +474,15 @@ function chordEngine() {
     return { major: best[1], minor: best[2] };
   }
 
-  // Which eighth or sixteenth notes of the bar get a strum.
+  // Which eighth or sixteenth notes get a strum, as a pattern of one bar or two.
   // A slot counts when most bars have a clear hit there, compared with the quiet just before it.
-  function strumming(env, fps, beats, meter, phase) {
+  function strumming(env, fps, beats, meter, phase, { oneBar = false, quick = false } = {}) {
     const bpm = 60 / ((beats[beats.length - 1] - beats[0]) / (beats.length - 1)),
-      best = (u) => {
+      middle = (list) => [...list].sort((a, b) => a - b)[Math.floor(list.length / 2)] || 0,
+      typical = (bars, n) => Array.from({ length: n }, (_, j) => middle(bars.map((b) => b[j]))),
+      measure = (u) => {
         const n = meter * u,
-          hits = Array.from({ length: n }, () => []);
+          bars = [];
         for (let i = phase; i + meter < beats.length; i += meter) {
           const bar = [];
           for (let j = 0; j < n; j++) {
@@ -503,18 +507,54 @@ function chordEngine() {
             bar.push(Math.max(0, peak - (off + (dip === Infinity ? 0 : dip)) / 2));
           }
           const loud = [...bar].sort((a, b) => b - a)[Math.floor(n / 5)] || 0;
-          if (loud > 0.4) bar.forEach((v, j) => hits[j].push(Math.min(1, v / loud)));
+          bars.push(loud > 0.4 ? bar.map((v) => Math.min(1, v / loud)) : null); // null: a bar with nothing to hear
         }
-        return hits.map((h) => h.sort((a, b) => a - b)[Math.floor(h.length / 2)] || 0);
+        return bars;
       };
+    const heard = (u) => typical(measure(u).filter(Boolean), meter * u);
     let sub = 2,
-      level = best(2);
-    if (bpm < 105) {
-      const fine = best(4);
+      level = heard(2);
+    if (bpm < 105 || quick) {
+      const fine = heard(4);
       if (fine.some((v, i) => i % 2 && v > 0.3)) {
         sub = 4;
         level = fine;
       }
+    }
+    // Many players alternate two bars. Keep both when that describes the song clearly better than one bar does,
+    // judging each bar by the others so that a longer pattern has no head start.
+    if (!oneBar) {
+      const bars = measure(sub),
+        n = meter * sub,
+        miss = (part, step) => {
+          let sum = 0,
+            count = 0;
+          part.forEach((bar, k) => {
+            const others = part.filter((b, q) => b && q !== k && (q - k) % step === 0);
+            if (!bar || others.length < 3) return;
+            const guess = typical(others, n);
+            bar.forEach((v, j) => (sum += Math.abs(v - guess[j])));
+            count++;
+          });
+          return count > 7 ? sum / count : Infinity;
+        },
+        ratio = (part) => miss(part, 2) / miss(part, 1);
+      // The pattern is often plain in one section, such as the intro, and buried in the rest.
+      let clear = ratio(bars) < 0.85 ? bars : null,
+        least = 0.75;
+      if (!clear)
+        for (let k = 0; k + 16 <= bars.length; k += 8) {
+          const part = bars.slice(k, k + 16),
+            r = ratio(part);
+          if (r < least) [clear, least] = [part, r];
+        }
+      if (clear)
+        level = [0, 1].flatMap((half) =>
+          typical(
+            clear.filter((b, k) => b && k % 2 === half),
+            n,
+          ),
+        );
     }
     // Strums and leftovers (ringing strings, singing, brushed strings) form two groups.
     // Cut at the widest gap between them instead of at a fixed level.
@@ -563,11 +603,73 @@ function chordEngine() {
     return runs.filter((r) => r >= 7).reduce((a, b) => a + b, 0) / total > 0.7;
   }
 
+  // Are there regular hits on sixteenth notes at this tempo? If so it can't be a slow song counted double:
+  // at half the speed they would be thirty-second notes, and nobody strums those.
+  function quickHits(on, beats, phase) {
+    const total = Array(16).fill(0),
+      peak = (t) => {
+        let p = 0;
+        for (let k = Math.round((t - 0.035) * on.fps); k <= Math.round((t + 0.035) * on.fps); k++)
+          p = Math.max(p, on.mid[k] || 0);
+        return Math.min(p, 8);
+      };
+    for (let i = phase; i + 4 < beats.length; i += 4)
+      for (let s = 0; s < 16; s++) {
+        const b = i + (s >> 2);
+        total[s] += peak(beats[b] + ((beats[b + 1] - beats[b]) * (s % 4)) / 4);
+      }
+    const beat = (total[0] + total[4] + total[8] + total[12]) / 4 || 1,
+      odd = total.filter((_, s) => s % 2).sort((a, b) => b - a);
+    return (odd[0] - odd[5]) / beat > 0.3;
+  }
+
+  // Bands often change chord half a beat before the bar line, which makes the bar seem to start a beat early.
+  // Move it when the changes sit late in that beat and the loud beats (the snare on 2 and 4) agree.
+  function pushedBar(on, nf, ch, beats, phase) {
+    const bass = (from, to) => {
+      const v = Array(12).fill(0);
+      for (let f = Math.max(0, Math.round(from * nf.fps)); f < Math.min(nf.notes.length, to * nf.fps); f++)
+        for (let k = 0; nf.LO + k < 60; k++) v[(nf.LO + k) % 12] += nf.notes[f][k];
+      const s = Math.hypot(...v) || 1;
+      return v.map((x) => x / s);
+    };
+    const move = Array(16).fill(0),
+      loud = [0, 0, 0, 0];
+    for (let i = phase < 3 ? phase + 4 : phase; i + 4 < beats.length; i += 4) {
+      if (same(ch[i], ch[i - 1])) continue;
+      for (let s = 0; s < 16; s++) {
+        const b = i - 2 + (s >> 2),
+          gap = beats[b + 1] - beats[b],
+          t = beats[b] + (gap * (s % 4)) / 4,
+          was = bass(t - 1.5 * gap, t),
+          now = bass(t, t + 1.5 * gap);
+        move[s] += 1 - was.reduce((sum, x, k) => sum + x * now[k], 0);
+      }
+    }
+    beats.forEach((t, i) => {
+      let p = 0;
+      for (let k = Math.round((t - 0.035) * on.fps); k <= Math.round((t + 0.035) * on.fps); k++)
+        p = Math.max(p, on.mid[k] || 0);
+      loud[(i - phase + 4) % 4] += p;
+    });
+    const least = Math.min(...move),
+      floor = least + 0.4 * (Math.max(...move) - least);
+    let sum = 0,
+      total = 0;
+    move.forEach((v, s) => {
+      sum += (Math.max(0, v - floor) * (s - 8)) / 4;
+      total += Math.max(0, v - floor);
+    });
+    return total > 0 && sum / total > 0.2 && loud[1] + loud[3] < 0.9 * (loud[0] + loud[2])
+      ? (phase + 1) % 4
+      : phase;
+  }
+
   // Songs that really are fast repeat their strumming every bar. If two bars in a row match, the tempo was right.
   // Above 140 the slower count is easier to follow either way.
   function barsMatch(on, beats, phase) {
     if (60 / ((beats[beats.length - 1] - beats[0]) / (beats.length - 1)) >= 140) return false;
-    const { level } = strumming(on.mid, on.fps, beats, 8, phase),
+    const { level } = strumming(on.mid, on.fps, beats, 8, phase, { oneBar: true }),
       half = level.length / 2;
     return level.slice(0, half).every((v, i) => Math.abs(v - level[i + half]) <= 0.36);
   }
@@ -590,7 +692,8 @@ function chordEngine() {
       beats.length > 24 &&
       bar.meter === 4 &&
       countedDouble(ch, beats) &&
-      !barsMatch(on, beats, bar.phase)
+      !barsMatch(on, beats, bar.phase) &&
+      !quickHits(on, beats, bar.phase)
     ) {
       beats = beats.filter((_, i) => i % 2 === bar.phase % 2);
       c = beatChroma(nf, beats, dur);
@@ -620,8 +723,18 @@ function chordEngine() {
       bonus,
     );
     bar = findBars(ch, on, beats, c);
+    if (bar.meter === 4) {
+      const early = bar.phase;
+      bar.phase = pushedBar(on, nf, ch, beats, early);
+      // The changes fall between two beats, so write them on the bar line.
+      if (bar.phase !== early)
+        for (let i = bar.phase || 4; i < ch.length; i += 4)
+          if (i > 1 && same(ch[i], ch[i - 1]) && !same(ch[i - 1], ch[i - 2])) ch[i - 1] = ch[i - 2];
+    }
     key = findKey(ch);
-    const st = strumming(on.mid, on.fps, beats, bar.meter, bar.phase);
+    const st = strumming(on.mid, on.fps, beats, bar.meter, bar.phase, {
+      quick: bar.meter === 4 && quickHits(on, beats, bar.phase),
+    });
     progress(1);
     return {
       dur,
